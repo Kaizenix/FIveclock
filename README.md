@@ -9,6 +9,7 @@ Proyek menentukan status kosong atau terisi pada empat petak parkir mobil dari c
 | Melihat tugas anggota dan target minggu ini | [Progres Minggu 13](progres/minggu13/README.md) |
 | Menjalankan pengujian lewat Colab | [Notebook evaluasi utama](https://colab.research.google.com/github/Kaizenix/FIveclock/blob/main/Fiveclock_Evaluasi_25_November.ipynb) |
 | Mengubah metode atau menjalankan lewat Python | [parking.py](parking.py) |
+| Menjalankan aplikasi demo interaktif | [app.py](app.py) |
 | Membaca hasil, ablasi, dan keterbatasan | [Laporan evaluasi 25 November](progres/minggu13/laporan_evaluasi.md) |
 | Memeriksa sumber, pembagian, dan label data | [Panduan data](data/README.md) |
 | Mencari tabel nilai, prediksi, gambar, dan model | [Panduan hasil](results/README.md) |
@@ -49,6 +50,17 @@ Perintah tersebut menjalankan evaluasi dan menulis ulang hasil yang dihasilkan o
 ```bash
 python parking.py --output hasil_percobaan
 ```
+
+### Aplikasi demo
+
+Untuk membuka aplikasi demo web lokal yang memuat model `results/hog_svm.joblib` serta pembanding metode klasik (tanpa library tambahan di luar `requirements.txt`):
+
+```bash
+python -m pip install -r requirements.txt
+python app.py
+```
+
+Aplikasi berjalan di `http://127.0.0.1:8000` dan menampilkan foto dengan poligon berwarna untuk empat petak, status tiap petak, jumlah petak kosong, potongan 64×64 input HOG, tahapan mask metode klasik, serta ringkasan evaluasi dan keterbatasan sistem.
 
 ## Pegangan tiap anggota
 
