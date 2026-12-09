@@ -13,6 +13,22 @@ python app.py
 
 Buka [aplikasi lokal](http://127.0.0.1:8000). Pilih salah satu dari 36 foto uji atau unggah JPG/PNG 1280 × 720 dari kamera UFPR04 dengan posisi dan framing yang sama. Aplikasi menampilkan hasil empat petak, label acuan untuk foto uji, tahapan pengolahan, perbandingan metrik, serta unduhan PNG dan CSV. Lima metode klasik dapat dipilih dan HOG + SVM tersedia sebagai pembanding tambahan.
 
+## Keluaran seluruh UFPR04
+
+[Hasil lengkap](results/ufpr04_lengkap/README.md) memuat prediksi 3.791 foto dan 15.164 observasi dari empat petak yang sama. Batch memakai satu acuan kosong untuk setiap susunan ROI yang tercatat pada XML. CSV tersedia langsung di folder hasil.
+
+Untuk melihat foto, unduh arsip PKLot dari [UFPR](https://web.inf.ufpr.br/vri/databases/parking-lot-database/), lalu ekstrak folder `PKLot/PKLot/UFPR04`. Aplikasi menampilkan foto lengkap beserta pilihan tanggal/cuaca jika dijalankan dengan folder tersebut.
+
+```bash
+python app.py --dataset-ufpr04 "path/ke/UFPR04"
+```
+
+Untuk mengulangi prediksi batch dengan ambang dan model proyek:
+
+```bash
+python batch_ufpr04.py "path/ke/UFPR04"
+```
+
 ## Ulangi evaluasi
 
 ```bash

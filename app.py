@@ -24,6 +24,7 @@ import cv2
 import joblib
 import numpy as np
 
+from batch_ufpr04 import Calibration, load_calibration
 from parking import (CLASS_NAMES, OCCUPANCIES, SCENARIOS, SIZE, THRESHOLDS,
                      classical_stages, extract_patch_64, feature, mask_for, read_frame)
 
@@ -90,7 +91,7 @@ def draw_overlay(resized_bgr: np.ndarray, results: list[dict], polygons: dict[st
 class ParkingDemoEngine:
     """Memuat model, data manifest, dan menjalankan inferensi status empat petak."""
 
-    def __init__(self, root: Path = ROOT) -> None:
+    def __init__(self, root: Path = ROOT, dataset_ufpr04: Path | None = None) -> None:
         self.root = Path(root)
         manifest_bytes = (self.root / "data" / "manifest.json").read_bytes()
         digest = hashlib.sha256(manifest_bytes).hexdigest()
@@ -108,6 +109,7 @@ class ParkingDemoEngine:
             self.masks[slot], self.polygons[slot] = mask_for(ref["spaces"][slot]["polygon"])
         self.region = np.logical_or.reduce(list(self.masks.values()))
         self.reference = cv2.cvtColor(read_frame(self.root, ref), cv2.COLOR_BGR2GRAY)
+        self.original_calibration = Calibration(self.reference, self.masks, self.polygons, self.region)
 
         thresholds = self.params.get("thresholds", {})
         for scenario in SCENARIOS:
@@ -159,6 +161,59 @@ class ParkingDemoEngine:
                     }
                 )
 
+        self.full_dataset = dataset_ufpr04 is not None
+        if dataset_ufpr04 is not None:
+            self.load_full_dataset(dataset_ufpr04)
+
+    def load_full_dataset(self, dataset_root: Path) -> None:
+        dataset_root = dataset_root.resolve()
+        results = self.root / "results/ufpr04_lengkap"
+        weather_keys = {"cerah": "sunny", "berawan": "cloudy", "hujan": "rainy"}
+        batch = json.loads((results / "manifest_batch.json").read_text())
+        for filename in ("parameter.json", "hog_svm.joblib"):
+            digest = hashlib.sha256((self.root / "results" / filename).read_bytes()).hexdigest()
+            if digest != batch["input_config"][filename]:
+                raise ValueError("Konfigurasi deteksi sudah berubah. Jalankan kembali batch_ufpr04.py.")
+
+        self.ufpr04_calibrations = {
+            name: load_calibration(dataset_root, profile) for name, profile in batch["roi_profiles"].items()
+        }
+
+        self.test_frames.clear()
+        self.test_frame_list.clear()
+        self.evaluated_predictions.clear()
+        with (results / "prediksi_per_petak.csv").open(newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                local = row["citra"]
+                frame = self.test_frames.get(local)
+                if frame is None:
+                    source = (dataset_root / local).resolve()
+                    if not source.is_relative_to(dataset_root) or not source.is_file():
+                        raise ValueError(f"Citra UFPR04 tidak ditemukan di folder dataset: {local}")
+                    frame = self.test_frames[local] = dict(
+                        local=local, path=source, date=row["tanggal"], weather=weather_keys[row["cuaca"]],
+                        spaces={}, roi_profile=row["profil_roi"],
+                    )
+                slot = row["petak"]
+                if row["label_xml"]:
+                    frame["spaces"][slot] = {"label": int(row["label_xml"])}
+                self.evaluated_predictions.setdefault(local, {})[slot] = {
+                    method: int(row[method]) for method in (*SCENARIOS, "hog_svm")
+                }
+        if len(self.test_frames) != 3791:
+            raise ValueError("CSV UFPR04 lengkap harus memuat 3.791 foto.")
+        for local, frame in self.test_frames.items():
+            preds = self.evaluated_predictions[local]
+            self.test_frame_list.append(dict(
+                local=local, name=Path(local).name, date=frame["date"], weather=frame["weather"],
+                weather_label=WEATHER_LABELS[frame["weather"]],
+                svm_failed=any(preds[slot]["hog_svm"] != label["label"] for slot, label in frame["spaces"].items()),
+            ))
+
+        with (results / "metrik_ufpr04.csv").open(newline="", encoding="utf-8") as handle:
+            self.metrics_rows = [row for row in csv.DictReader(handle)
+                                 if row["cakupan"] == "tanggal_baru" and row["cuaca"] == "semua"]
+
     def predict_bgr(
         self,
         bgr_image: np.ndarray,
@@ -166,6 +221,7 @@ class ParkingDemoEngine:
         frame_meta: dict | None = None,
         stage_slot: str = "1",
         source_name: str = "unggahan",
+        calibration: Calibration | None = None,
     ) -> dict:
         """Memprediksi status empat petak dan mengembalikan hasil siap tampil (JSON)."""
         if method != "hog_svm" and method not in SCENARIOS:
@@ -176,13 +232,14 @@ class ParkingDemoEngine:
         if bgr_image.shape[1::-1] != self.work_size:
             raise ValueError("Foto harus berukuran 1280 × 720 piksel.")
         gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
+        calibration = calibration or self.original_calibration
 
         slot_results: list[dict] = []
         stage_images: list[dict] = []
 
         if method == "hog_svm":
             for slot in self.slots:
-                mask = self.masks[slot]
+                mask = calibration.masks[slot]
                 vec = feature(gray, mask).reshape(1, -1)
                 pred = int(self.model.predict(vec)[0])
                 margin = float(self.model.decision_function(vec)[0])
@@ -202,10 +259,10 @@ class ParkingDemoEngine:
             diff_thresh = self.params["thresholds"][method]["difference_threshold"]
             occ_thresh = self.params["thresholds"][method]["occupancy_threshold"]
             current, diff, changes, new_edges, combined, final_mask = classical_stages(
-                gray, self.reference, self.region, scenario_params, diff_thresh
+                gray, calibration.reference, calibration.region, scenario_params, diff_thresh
             )
             for slot in self.slots:
-                mask = self.masks[slot]
+                mask = calibration.masks[slot]
                 ratio = float(final_mask[mask].mean())
                 pred = int(ratio >= occ_thresh)
                 slot_results.append(
@@ -220,7 +277,7 @@ class ParkingDemoEngine:
                 )
             normalized, edges, morphology = scenario_params
             stages = [
-                ("Acuan kosong", self.reference),
+                ("Acuan kosong", calibration.reference),
                 ("Normalisasi P5–P95" if normalized else "Grayscale", current),
                 ("Selisih absolut", diff),
                 (f"Mask selisih (>{diff_thresh})", changes * 255),
@@ -229,23 +286,23 @@ class ParkingDemoEngine:
                 stages.extend([("Tepi baru Canny", new_edges * 255), ("Gabungan OR", combined * 255)])
             if morphology:
                 stages.append(("Opening dan closing", final_mask * 255))
-            x, y, width, height = cv2.boundingRect(self.polygons[stage_slot])
+            x, y, width, height = cv2.boundingRect(calibration.polygons[stage_slot])
             stage_images = [
                 {"title": title, "data_url": encode_png_data_url(image[y:y + height, x:x + width])}
                 for title, image in stages
             ]
 
-        correct_count: int | None = None
-        if frame_meta is not None:
-            correct_count = 0
-            for item in slot_results:
-                gt = int(frame_meta["spaces"][item["slot"]]["label"])
+        known_labels = frame_meta["spaces"] if frame_meta is not None else {}
+        correct_count = 0
+        for item in slot_results:
+            label = known_labels.get(item["slot"])
+            if label is not None:
+                gt = int(label["label"])
                 item["ground_truth"] = self.classes[gt]
                 item["match"] = gt == item["pred"]
-                if item["match"]:
-                    correct_count += 1
+                correct_count += int(item["match"])
 
-        annotated = draw_overlay(bgr_image, slot_results, self.polygons)
+        annotated = draw_overlay(bgr_image, slot_results, calibration.polygons)
         empty_count = sum(1 for item in slot_results if item["pred"] == 0)
         occupied_count = len(slot_results) - empty_count
 
@@ -258,7 +315,8 @@ class ParkingDemoEngine:
             "total_slots": len(slot_results),
             "weather": WEATHER_LABELS.get(frame_meta["weather"], frame_meta["weather"]) if frame_meta else None,
             "date": frame_meta["date"] if frame_meta else None,
-            "correct_count": correct_count,
+            "correct_count": correct_count if known_labels else None,
+            "labeled_count": len(known_labels),
             "annotated_data_url": encode_png_data_url(annotated),
             "slots": slot_results,
             "stage_slot": stage_slot,
@@ -266,17 +324,21 @@ class ParkingDemoEngine:
         }
 
     def predict_test_frame(self, local_path: str, method: str = "klasik_lengkap", stage_slot: str = "1") -> dict:
-        """Memprediksi salah satu dari 36 foto uji yang terdaftar di manifest."""
+        """Memprediksi foto dari manifest proposal atau indeks UFPR04 lengkap."""
         if local_path not in self.test_frames:
             raise KeyError(f"Foto uji tidak ditemukan: {local_path}")
         frame = self.test_frames[local_path]
-        img = read_frame(self.root, frame)
+        img = cv2.imread(str(frame["path"])) if self.full_dataset else read_frame(self.root, frame)
+        if img is None:
+            raise ValueError(f"Citra gagal dibaca: {local_path}")
+        calibration = self.ufpr04_calibrations[frame["roi_profile"]] if self.full_dataset else None
         result = self.predict_bgr(
             bgr_image=img,
             method=method,
             frame_meta=frame,
             stage_slot=stage_slot,
             source_name=Path(frame["local"]).name,
+            calibration=calibration,
         )
         stored = self.evaluated_predictions.get(local_path, {})
         if set(stored) == set(self.slots):
@@ -608,7 +670,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <div id="datasetControls">
         <div style="margin-bottom: 12px;">
-          <label for="filterSelect">Filter Foto Uji</label>
+          <label for="filterSelect">Filter Foto</label>
           <select id="filterSelect">
             <option value="all">Semua foto uji (36)</option>
             <option value="sunny">Cerah (sunny)</option>
@@ -616,6 +678,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <option value="rainy">Hujan (rainy)</option>
             <option value="svm_failed">Kasus gagal SVM</option>
           </select>
+        </div>
+        <div id="dateControls" class="hidden" style="margin-bottom: 12px;">
+          <label for="dateSelect">Tanggal</label>
+          <select id="dateSelect"><option value="">Semua tanggal</option></select>
         </div>
         <div>
           <label for="frameSelect">Pilih Foto</label>
@@ -627,7 +693,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <label for="fileInput">Pilih File Gambar (.jpg / .png)</label>
         <input id="fileInput" type="file" accept="image/jpeg,image/png" />
         <div class="notice" style="margin-top: 10px;">
-          Gunakan JPG atau PNG 1280 × 720 dari kamera dan sudut PKLot UFPR04 yang sama. Empat poligon tetap mengikuti kalibrasi kamera tersebut.
+          Gunakan JPG atau PNG 1280 × 720 dari kamera dan sudut PKLot UFPR04 yang sama. Unggahan bebas memakai posisi kamera pada kalibrasi proposal. Pilih foto dari dataset untuk memakai profil ROI yang sesuai dengan tanggalnya.
         </div>
       </div>
 
@@ -736,7 +802,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <section id="evalTab" class="tab-panel">
         <div class="card" style="margin-bottom: 16px;">
-          <h2>Perbandingan Enam Skenario (144 Observasi Uji · 36 Foto)</h2>
+          <h2 id="metricsHeading">Perbandingan Enam Skenario (144 Observasi Uji · 36 Foto)</h2>
           <table>
             <thead>
               <tr>
@@ -812,7 +878,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function populateFrameSelect() {
       const filter = el("filterSelect").value;
+      const date = el("dateSelect").value;
       const filtered = state.frames.filter((f) => {
+        if (date && f.date !== date) return false;
         if (filter === "all") return true;
         if (filter === "svm_failed") return f.svm_failed;
         return f.weather === filter;
@@ -825,7 +893,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         opt.textContent = `${f.name} · ${f.weather_label}${f.svm_failed ? " (gagal SVM)" : ""}`;
         select.appendChild(opt);
       });
-      if (filtered.length > 0 && state.mode === "dataset") {
+      if (state.mode === "dataset") {
         runPrediction();
       }
     }
@@ -892,10 +960,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       el("metricMethodSub").textContent = `Ukuran kerja ${data.work_size[0]}×${data.work_size[1]}`;
 
       if (data.correct_count !== null && data.correct_count !== undefined) {
-        el("metricMatch").textContent = `${data.correct_count} / ${data.total_slots} cocok`;
+        el("metricMatch").textContent = `${data.correct_count} / ${data.labeled_count} cocok`;
         el("metricWeather").textContent = `Tanggal ${data.date} · Cuaca: ${data.weather}`;
       } else {
-        el("metricMatch").textContent = "Unggahan";
+        el("metricMatch").textContent = data.date ? "Label XML belum ada" : "Unggahan";
         el("metricWeather").textContent = data.source_name;
       }
 
@@ -915,7 +983,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         if (hasGt) {
           const matchClass = s.match ? "ok" : "fail";
           const matchText = s.match ? "Benar" : "Salah";
-          gtCell = `<td>${s.ground_truth} <span class="badge ${matchClass}">${matchText}</span></td>`;
+          gtCell = s.ground_truth === undefined
+            ? "<td>—</td>"
+            : `<td>${s.ground_truth} <span class="badge ${matchClass}">${matchText}</span></td>`;
         }
         tr.innerHTML = `
           <td class="nowrap"><strong>Petak ${s.slot}</strong></td>
@@ -927,8 +997,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       });
 
       const mismatch = el("mismatchNotice");
-      if (hasGt && data.correct_count < data.total_slots) {
-        mismatch.textContent = `Terdapat ${data.total_slots - data.correct_count} petak yang prediksinya berbeda dari label acuan pada foto ini.`;
+      if (hasGt && data.correct_count < data.labeled_count) {
+        mismatch.textContent = `Terdapat ${data.labeled_count - data.correct_count} petak yang prediksinya berbeda dari label acuan pada foto ini.`;
         mismatch.classList.remove("hidden");
       } else {
         mismatch.classList.add("hidden");
@@ -944,7 +1014,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           const row = rows.insertRow();
           [name, ...statuses].forEach((value) => row.insertCell().textContent = value);
         };
-        addComparisonRow("Label XML", data.slots.map((slot) => slot.ground_truth));
+        addComparisonRow("Label XML", data.slots.map((slot) => slot.ground_truth ?? "—"));
         Object.entries(data.comparison).forEach(([method, statuses]) =>
           addComparisonRow(METHOD_NAMES[method], statuses)
         );
@@ -995,7 +1065,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const lines = [header.join(",")];
       d.slots.forEach((s) => {
         const cols = hasGt
-          ? [s.slot, s.status, s.indicator_value, s.ground_truth, s.match ? "Benar" : "Salah"]
+          ? [s.slot, s.status, s.indicator_value, s.ground_truth ?? "", s.match === undefined ? "" : (s.match ? "Benar" : "Salah")]
           : [s.slot, s.status, s.indicator_value];
         lines.push(cols.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
       });
@@ -1016,6 +1086,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const framesData = await framesResp.json();
       const metricsData = await metricsResp.json();
       state.frames = framesData.frames || [];
+      if (framesData.full_dataset) {
+        el("modeDatasetBtn").textContent = `UFPR04 (${state.frames.length.toLocaleString("id-ID")})`;
+        el("filterSelect").options[0].textContent = "Semua foto UFPR04";
+        el("metricsHeading").textContent = "Perbandingan Enam Skenario · Tanggal Baru UFPR04";
+        el("dateControls").classList.remove("hidden");
+        [...new Set(state.frames.map((frame) => frame.date))].sort().forEach((date) =>
+          el("dateSelect").add(new Option(date, date))
+        );
+      }
       populateFrameSelect();
 
       const mBody = el("metricsTableBody");
@@ -1024,7 +1103,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         if (m.skenario === "klasik_lengkap") {
           const score = Number(m.macro_f1);
           el("proposalTarget").textContent =
-            `Macro-F1 usulan ${score.toFixed(4)} • target 0,85 ${score >= 0.85 ? "tercapai" : "belum tercapai"}.`;
+            framesData.full_dataset
+              ? `Macro-F1 usulan pada tanggal baru UFPR04 ${score.toFixed(4)}.`
+              : `Macro-F1 usulan ${score.toFixed(4)} • target 0,85 ${score >= 0.85 ? "tercapai" : "belum tercapai"}.`;
         }
         const tr = document.createElement("tr");
         tr.innerHTML = `
@@ -1057,6 +1138,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     });
 
     el("filterSelect").addEventListener("change", populateFrameSelect);
+    el("dateSelect").addEventListener("change", populateFrameSelect);
     el("frameSelect").addEventListener("change", runPrediction);
     el("methodSelect").addEventListener("change", runPrediction);
     el("stageSlotSelect").addEventListener("change", runPrediction);
@@ -1124,7 +1206,7 @@ def create_handler(engine: ParkingDemoEngine):
             if path in ("/", "/index.html"):
                 self._send_html(HTML_PAGE)
             elif path == "/api/frames":
-                self._send_json({"frames": engine.test_frame_list})
+                self._send_json({"frames": engine.test_frame_list, "full_dataset": engine.full_dataset})
             elif path == "/api/metrics":
                 self._send_json({"metrics": engine.metrics_rows})
             else:
@@ -1174,9 +1256,12 @@ def create_handler(engine: ParkingDemoEngine):
     return DemoHandler
 
 
-def serve(host: str = "127.0.0.1", port: int = 8000, open_browser: bool = True) -> None:
+def serve(
+    host: str = "127.0.0.1", port: int = 8000, open_browser: bool = True,
+    dataset_ufpr04: Path | None = None,
+) -> None:
     """Menjalankan server demo lokal Fiveclock."""
-    engine = ParkingDemoEngine(ROOT)
+    engine = ParkingDemoEngine(ROOT, dataset_ufpr04=dataset_ufpr04)
     server = ThreadingHTTPServer((host, port), create_handler(engine))
     url = f"http://{host}:{port}"
     print(f"Fiveclock Demo berjalan di {url} (tekan Ctrl+C untuk berhenti)")
@@ -1195,8 +1280,9 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1", help="Alamat host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Port server lokal (default: 8000)")
     parser.add_argument("--no-browser", action="store_true", help="Jangan buka browser secara otomatis")
+    parser.add_argument("--dataset-ufpr04", type=Path, help="Folder UFPR04 lengkap dari arsip PKLot")
     args = parser.parse_args()
     try:
-        serve(host=args.host, port=args.port, open_browser=not args.no_browser)
+        serve(host=args.host, port=args.port, open_browser=not args.no_browser, dataset_ufpr04=args.dataset_ufpr04)
     except (OSError, KeyError, ValueError) as exc:
         parser.exit(1, f"Demo gagal dimulai: {exc}\n")
