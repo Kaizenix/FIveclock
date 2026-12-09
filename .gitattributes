@@ -1,0 +1,2 @@
+# Keep original XML bytes and accept the PKLot archive's CRLF line endings.
+data/annotations/*.xml -text whitespace=cr-at-eol

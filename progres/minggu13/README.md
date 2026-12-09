@@ -3,6 +3,8 @@
 
 Minggu ini pekerjaan sudah masuk ke pengujian PKLot asli. Saya rangkum hasilnya di sini supaya bagian data, implementasi, dan analisis bisa diperiksa bersama.
 
+[Evaluasi akhir](../../docs/laporan_akhir.md) memakai rancangan acuan yang sudah diperbarui.
+
 ## Hasil sampai 25 November
 
 Data yang tersedia berjumlah 64 foto dari kamera UFPR04. Empat foto digunakan sebagai acuan kosong, 24 foto untuk pengembangan, dan 36 foto untuk pengujian. Empat petak diperiksa pada tiap foto uji sehingga ada 144 observasi. Tanggal kalibrasi, pengembangan, dan pengujian sudah dipisahkan.
@@ -22,24 +24,24 @@ SVM menghasilkan 138 prediksi benar dari 144 observasi. Enam petak yang berisi m
 
 | Hasil | File yang diperiksa | Status per 25 November |
 |---|---|---|
-| Data asli, label, dan pembagian tanggal | [Manifest](../../data/manifest.json), [panduan data](../../data/README.md) | Tersedia; pemeriksaan ulang anggota masih perlu dicatat |
-| Kode enam skenario | [parking.py](../../parking.py), [notebook evaluasi](../../Fiveclock_Evaluasi_25_November.ipynb) | Sudah dijalankan |
-| Perbandingan nilai enam skenario | [metrik.csv](../../results/metrik.csv) | Tersedia |
-| Prediksi tiap foto dan petak | [prediksi_uji.csv](../../results/prediksi_uji.csv) | Tersedia, 144 observasi uji |
-| Metrik per kelas dan cuaca | [Per kelas](../../results/metrik_per_kelas.csv), [per cuaca](../../results/metrik_per_cuaca.csv) | Tersedia |
+| Data asli, label, dan pembagian tanggal | [Manifest](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/data/manifest.json), [panduan data](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/data/README.md) | Tersedia; pemeriksaan ulang anggota masih perlu dicatat |
+| Kode enam skenario | [parking.py](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/parking.py), [notebook evaluasi](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/Fiveclock_Evaluasi_25_November.ipynb) | Sudah dijalankan |
+| Perbandingan nilai enam skenario | [metrik.csv](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/metrik.csv) | Tersedia |
+| Prediksi tiap foto dan petak | [prediksi_uji.csv](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/prediksi_uji.csv) | Tersedia, 144 observasi uji |
+| Metrik per kelas dan cuaca | [Per kelas](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/metrik_per_kelas.csv), [per cuaca](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/metrik_per_cuaca.csv) | Tersedia |
 | Confusion matrix dan contoh prediksi | Gambar di bawah | Tersedia |
-| Tahapan dan kasus gagal | [Tahapan metode](../../results/tahapan.png), [kasus gagal SVM](../../results/kasus_gagal_svm.png) | Tersedia |
-| Model HOG + SVM | [hog_svm.joblib](../../results/hog_svm.joblib) | Sudah dilatih |
+| Tahapan dan kasus gagal | [Tahapan metode](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/tahapan.png), [kasus gagal SVM](kasus_gagal_svm.png) | Tersedia |
+| Model HOG + SVM | [hog_svm.joblib](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/hog_svm.joblib) | Sudah dilatih |
 | Pembahasan evaluasi | [Laporan evaluasi](laporan_evaluasi.md) | Draf tersedia; pemeriksaan anggota masih berjalan |
 | Aplikasi demo | Target Marvin pada tabel tugas | Belum tersedia |
 
 ### Confusion matrix
 
-![Confusion matrix enam skenario pada 144 observasi uji](../../results/confusion_matrix.png)
+![Confusion matrix enam skenario pada 144 observasi uji](https://raw.githubusercontent.com/Kaizenix/FIveclock/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/confusion_matrix.png)
 
 ### Contoh prediksi
 
-![Contoh prediksi HOG dan SVM pada empat petak](../../results/contoh_prediksi_svm.png)
+![Contoh prediksi HOG dan SVM pada empat petak](https://raw.githubusercontent.com/Kaizenix/FIveclock/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/contoh_prediksi_svm.png)
 
 ## Pembagian tugas sampai 27 November
 
@@ -64,4 +66,4 @@ Kurasi awal sudah tersedia. Pemeriksaan ulang anggota terhadap data dan hasil ma
 Setelah pemeriksaan hasil selesai, pekerjaan diteruskan ke aplikasi demo, penyusunan bab hasil, slide, dan video. Jika metode diubah setelah hasil uji ini dilihat, percobaan berikutnya perlu dicatat sebagai iterasi baru.
 
 [Laporan evaluasi lengkap](laporan_evaluasi.md)  
-[Notebook evaluasi](../../Fiveclock_Evaluasi_25_November.ipynb)
+[Notebook evaluasi](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/Fiveclock_Evaluasi_25_November.ipynb)

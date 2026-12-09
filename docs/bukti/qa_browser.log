@@ -1,0 +1,6 @@
+PASS foto uji default, empat petak, dan label XML
+PASS pemilihan foto dan filter cuaca
+PASS enam pilihan dan visualisasi tahap yang sesuai
+PASS ringkasan evaluasi dan perbandingan status foto yang sama
+PASS unduhan PNG dan CSV berisi empat baris data
+PASS unggah, jumlah kosong, dan file tidak valid

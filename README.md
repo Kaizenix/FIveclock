@@ -1,94 +1,37 @@
-# Fiveclock — Deteksi Status Slot Parkir Mobil
+# Fiveclock — Deteksi status empat petak parkir
 
-Repositori tugas besar Pengolahan Citra Digital, kelas RA, topik 2. Saya gunakan halaman ini sebagai pegangan pengerjaan kelompok. Pembaruan terakhir: **25 November 2026**.
+Tugas besar Pengolahan Citra Digital, kelas RA, topik 2, Institut Teknologi Sumatera. Aplikasi menentukan jumlah dan status petak kosong atau terisi dari satu foto PKLot UFPR04 berukuran 1280 × 720 dengan empat ROI tetap.
 
-Proyek menentukan status kosong atau terisi pada empat petak parkir mobil dari citra statis PKLot UFPR04. Evaluasi data asli sudah berjalan. Pemeriksaan anggota dan aplikasi demo masih dikerjakan.
+## Jalankan aplikasi lokal
 
-| Keperluan | File yang dipakai |
-|---|---|
-| Melihat tugas anggota dan target minggu ini | [Progres Minggu 13](progres/minggu13/README.md) |
-| Menjalankan pengujian lewat Colab | [Notebook evaluasi utama](https://colab.research.google.com/github/Kaizenix/FIveclock/blob/main/Fiveclock_Evaluasi_25_November.ipynb) |
-| Mengubah metode atau menjalankan lewat Python | [parking.py](parking.py) |
-| Menjalankan aplikasi demo interaktif | [app.py](app.py) |
-| Membaca hasil, ablasi, dan keterbatasan | [Laporan evaluasi 25 November](progres/minggu13/laporan_evaluasi.md) |
-| Memeriksa sumber, pembagian, dan label data | [Panduan data](data/README.md) |
-| Mencari tabel nilai, prediksi, gambar, dan model | [Panduan hasil](results/README.md) |
-
-**Untuk pengerjaan saat ini, gunakan notebook evaluasi di atas.** Notebook di folder Minggu 12 mencatat implementasi awal dengan data sintetis.
-
-## File hasil yang bisa langsung dibuka
-
-| Hasil | Gambar | Tabel |
-|---|---|---|
-| Minggu 12 — demo sintetis | [Tahapan dan prediksi](progres/minggu12/hasil/bukti_progres.png) | [Status empat petak](progres/minggu12/hasil/status_petak.csv) |
-| Minggu 13 — foto PKLot asli | [Prediksi pada foto asli](results/contoh_prediksi_svm.png), [confusion matrix](results/confusion_matrix.png), [tahapan](results/tahapan.png) | [Metrik enam skenario](results/metrik.csv), [144 prediksi petak](results/prediksi_uji.csv) |
-
-Berkas pada tabel sudah tersimpan di GitHub dan bisa dibuka tanpa menjalankan Colab. Saat notebook dijalankan ulang, keluaran barunya tersimpan di runtime; perubahan tersebut tidak otomatis masuk ke GitHub.
-
-## Menjalankan pengujian
-
-### Google Colab
-
-1. Buka tautan notebook evaluasi utama pada tabel.
-2. Sambungkan runtime Python dengan CPU.
-3. Pilih **Runtime → Run all**. Sel persiapan mengambil repositori beserta data jika belum tersedia.
-4. Tunggu enam skenario selesai. Tabel dan gambar hasil akan muncul di notebook; file hasil disimpan di folder `results` dalam runtime.
-
-Keluaran yang sudah terlihat di notebook berasal dari pengujian 25 November. Jalankan ulang untuk menghasilkan keluaran pada runtime sendiri. Jika muncul pesan OpenCV tidak memiliki `HOGDescriptor`, pasang `opencv-python-headless==4.11.0.86`, mulai ulang runtime, lalu jalankan kembali.
-
-### Komputer sendiri
-
-Gunakan Python 3.11 atau 3.12. Jalankan dari folder repositori:
-
-```bash
-python -m pip install -r requirements.txt
-python parking.py
-```
-
-Perintah tersebut menjalankan evaluasi dan menulis ulang hasil yang dihasilkan oleh `parking.py` dalam `results`. Untuk percobaan dengan folder keluaran terpisah:
-
-```bash
-python parking.py --output hasil_percobaan
-```
-
-### Aplikasi demo
-
-Untuk membuka aplikasi demo web lokal yang memuat model `results/hog_svm.joblib` serta pembanding metode klasik (tanpa library tambahan di luar `requirements.txt`):
+Gunakan Python 3.11 atau 3.12 dari folder repositori.
 
 ```bash
 python -m pip install -r requirements.txt
 python app.py
 ```
 
-Aplikasi berjalan di `http://127.0.0.1:8000` dan menampilkan foto dengan poligon berwarna untuk empat petak, status tiap petak, jumlah petak kosong, potongan 64×64 input HOG, tahapan mask metode klasik, serta ringkasan evaluasi dan keterbatasan sistem.
+Buka [aplikasi lokal](http://127.0.0.1:8000). Pilih salah satu dari 36 foto uji atau unggah JPG/PNG 1280 × 720 dari kamera UFPR04 dengan posisi dan framing yang sama. Aplikasi menampilkan hasil empat petak, label acuan untuk foto uji, tahapan pengolahan, perbandingan metrik, serta unduhan PNG dan CSV. Lima metode klasik dapat dipilih dan HOG + SVM tersedia sebagai pembanding tambahan.
 
-## Pegangan tiap anggota
+## Ulangi evaluasi
 
-| Anggota | Bagian yang dipegang | Mulai dari |
-|---|---|---|
-| Ardan — Project Lead | Mengatur pekerjaan, menyatukan progres dan laporan, menyiapkan asistensi | Halaman ini dan [progres minggu ini](progres/minggu13/README.md) |
-| Cikal — Data Engineer & Annotator | Memeriksa data, label, acuan kosong, dan pembagian tanggal | [data/README.md](data/README.md) |
-| Govin — Computer Vision Engineer | Memeriksa implementasi dan kegagalan metode klasik | [parking.py](parking.py), [gambar tahapan](results/tahapan.png) |
-| Raisya — Evaluation & QA Analyst | Memeriksa metrik, ablasi, dan kasus gagal | [results/README.md](results/README.md), [laporan evaluasi](progres/minggu13/laporan_evaluasi.md) |
-| Marvin — Application Engineer | Membuat aplikasi demo dari hasil prediksi | [parking.py](parking.py), [model SVM](results/hog_svm.joblib) |
+```bash
+python parking.py --output hasil_percobaan
+python -m unittest discover -s tests -v
+```
 
-Rincian tugas dan target sampai 27 November ada di progres Minggu 13. Tabel ini menunjukkan penanggung jawab; pekerjaan yang selesai dicatat setelah hasilnya diperiksa. Aplikasi demo belum tersedia di repositori.
+Evaluasi memverifikasi checksum citra, label dan poligon XML, serta pemisahan tanggal. Ambang baseline dan metode usulan dipilih pada 24 foto pengembangan lalu dikunci sebelum inferensi pada 36 foto uji. Ketiga ablasi mewarisi ambang metode usulan. Untuk memperbarui keluaran yang dibaca aplikasi, jalankan `python parking.py` dari folder repositori.
 
-## Hasil terakhir
+| Keperluan | Berkas |
+|---|---|
+| Laporan akhir dan pembahasan | [Laporan akhir PDF](docs/Fiveclock_Laporan_Akhir.pdf) · [Sumber Markdown](docs/laporan_akhir.md) |
+| Presentasi kelompok | [Fiveclock_Presentasi.pptx](docs/Fiveclock_Presentasi.pptx) |
+| Langkah demo | [Panduan demo](docs/panduan_demo.md) · [Rekaman demo](docs/Fiveclock_Demo.mp4) |
+| Audit dan bukti QA | [Audit finalisasi](docs/audit_finalisasi.md), [Laporan QA](docs/qa.md) |
+| Sumber, pembagian, anotasi, dan lisensi | [Panduan data](data/README.md) |
+| Metrik, confusion matrix, cuaca, dan prediksi petak | [Panduan hasil](results/README.md) |
+| Progres kelompok | [Minggu 14](progres/minggu14/README.md) |
+| Notebook akhir | [Fiveclock_Evaluasi_Akhir.ipynb](Fiveclock_Evaluasi_Akhir.ipynb) |
+| Eksperimen November | [Laporan historis](progres/minggu13/laporan_evaluasi.md) dan [notebook pada snapshot November](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/Fiveclock_Evaluasi_25_November.ipynb) |
 
-Dari 36 foto uji diperoleh 144 observasi petak. Macro-F1 baseline **0,8579**, metode klasik lengkap **0,4696**, dan HOG + SVM **0,9569**. Target 0,85 untuk metode klasik lengkap belum tercapai. Enam skenario beserta kesalahannya dibahas di [laporan evaluasi](progres/minggu13/laporan_evaluasi.md).
-
-## Urutan pengerjaan
-
-| Minggu | Hasil yang ditunjukkan | Bukti dan status |
-|---|---|---|
-| 11 · 9–13 November | Rancangan awal dan pembagian tugas; file proposal belum tersedia di repositori | [Hasil Minggu 11](progres/minggu11/README.md#bukti-hasil-minggu-ini) |
-| 12 · 16–20 November | Notebook implementasi dan keluaran prediksi sintetis | [Hasil Minggu 12](progres/minggu12/README.md#bukti-hasil-minggu-ini) |
-| 13 · 23–27 November | Data asli, metrik, confusion matrix, model, dan pembahasan evaluasi | [Hasil Minggu 13](progres/minggu13/README.md#bukti-hasil-minggu-ini) |
-| 14 · 30 November–4 Desember | Target aplikasi demo, laporan akhir, slide, dan video | [Rencana Minggu 14](progres/minggu14/README.md) — belum selesai |
-
-Setiap minggu saya catat hasil yang bisa diperiksa beserta tautan filenya. Tugas anggota dicatat sebagai selesai setelah hasilnya tersedia dan diperiksa. File yang sama cukup ditautkan dari halaman progres terkait.
-
-Tahap berikutnya adalah aplikasi demo dan penyusunan laporan akhir, slide, serta video. Batas pengumpulan akhir: **6 Desember 2026, 23.59 WIB**.
-
-Sumber dan lisensi foto dicatat pada [panduan data](data/README.md#sumber-dan-lisensi).
+Kesimpulan berlaku untuk satu kamera dan petak ID 1–4. Evaluasi menurut cuaca bersifat deskriptif. Foto PKLot digunakan dengan atribusi dan lisensi CC BY 4.0 sebagaimana dirinci pada panduan data.

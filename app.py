@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import csv
+import hashlib
 import json
 import threading
 import webbrowser
@@ -22,15 +24,10 @@ import cv2
 import joblib
 import numpy as np
 
-from parking import SCENARIOS, classical_stages, feature
+from parking import (CLASS_NAMES, OCCUPANCIES, SCENARIOS, SIZE, THRESHOLDS,
+                     classical_stages, extract_patch_64, feature, mask_for, read_frame)
 
 ROOT = Path(__file__).resolve().parent
-MODEL_PATH = ROOT / "results" / "hog_svm.joblib"
-MANIFEST_PATH = ROOT / "data" / "manifest.json"
-PARAMS_PATH = ROOT / "results" / "parameter.json"
-METRICS_PATH = ROOT / "results" / "metrik.csv"
-PREDICTIONS_PATH = ROOT / "results" / "prediksi_uji.csv"
-
 WEATHER_LABELS = {
     "sunny": "Cerah",
     "cloudy": "Berawan",
@@ -39,22 +36,6 @@ WEATHER_LABELS = {
 
 COLOR_EMPTY_BGR = (80, 190, 50)
 COLOR_OCCUPIED_BGR = (60, 60, 230)
-
-
-def mask_from_polygon(points: np.ndarray, work_size: tuple[int, int]) -> np.ndarray:
-    """Membuat mask boolean dari koordinat poligon piksel pada ukuran kerja."""
-    mask = np.zeros((work_size[1], work_size[0]), dtype=np.uint8)
-    cv2.fillPoly(mask, [np.asarray(points, dtype=np.int32)], 1)
-    return mask.astype(bool)
-
-
-def extract_patch_64(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Mengambil potongan 64x64 petak yang identik dengan input ekstraksi HOG."""
-    y, x = np.where(mask)
-    pixels = gray.copy()
-    pixels[~mask] = int(np.median(pixels[mask]))
-    patch = pixels[y.min() : y.max() + 1, x.min() : x.max() + 1]
-    return cv2.resize(patch, (64, 64), interpolation=cv2.INTER_AREA)
 
 
 def encode_png_data_url(image: np.ndarray) -> str:
@@ -111,35 +92,39 @@ class ParkingDemoEngine:
 
     def __init__(self, root: Path = ROOT) -> None:
         self.root = Path(root)
+        manifest_bytes = (self.root / "data" / "manifest.json").read_bytes()
+        digest = hashlib.sha256(manifest_bytes).hexdigest()
+        manifest = json.loads(manifest_bytes)
+        self.params = json.loads((self.root / "results" / "parameter.json").read_text(encoding="utf-8"))
+        if self.params.get("manifest_sha256") != digest:
+            raise ValueError("Parameter tidak sesuai dengan manifest. Jalankan `python parking.py`.")
+
+        self.work_size = SIZE
+        self.classes = CLASS_NAMES
+        self.slots = [str(slot) for slot in manifest["slots"]]
+        ref = manifest["reference"]
+        self.masks, self.polygons = {}, {}
+        for slot in self.slots:
+            self.masks[slot], self.polygons[slot] = mask_for(ref["spaces"][slot]["polygon"])
+        self.region = np.logical_or.reduce(list(self.masks.values()))
+        self.reference = cv2.cvtColor(read_frame(self.root, ref), cv2.COLOR_BGR2GRAY)
+
+        thresholds = self.params.get("thresholds", {})
+        for scenario in SCENARIOS:
+            values = thresholds.get(scenario, {})
+            if (values.get("difference_threshold") not in THRESHOLDS
+                    or values.get("occupancy_threshold") not in OCCUPANCIES):
+                raise ValueError(f"Parameter {scenario} tidak valid. Jalankan `python parking.py`.")
+
         model_path = self.root / "results" / "hog_svm.joblib"
         if not model_path.is_file():
             raise FileNotFoundError(
-                f"Model tidak ditemukan di {model_path}. Jalankan `python parking.py` terlebih dahulu."
+                f"Model tidak ditemukan: {model_path}. Jalankan `python parking.py`."
             )
-
         bundle = joblib.load(model_path)
+        if bundle.get("manifest_sha256") != digest or tuple(bundle["work_size"]) != SIZE:
+            raise ValueError("Model tidak sesuai dengan data. Jalankan `python parking.py`.")
         self.model = bundle["model"]
-        self.work_size = tuple(bundle["work_size"])
-        self.classes = tuple(bundle["classes"])
-        self.polygons = {
-            str(slot): np.asarray(pts, dtype=np.int32)
-            for slot, pts in bundle["polygons"].items()
-        }
-        self.slots = sorted(self.polygons.keys(), key=lambda s: int(s))
-        self.masks = {slot: mask_from_polygon(self.polygons[slot], self.work_size) for slot in self.slots}
-        self.region = np.logical_or.reduce([self.masks[slot] for slot in self.slots])
-
-        self.manifest = json.loads((self.root / "data" / "manifest.json").read_text(encoding="utf-8"))
-        self.params = json.loads((self.root / "results" / "parameter.json").read_text(encoding="utf-8"))
-
-        self.references: dict[str, np.ndarray] = {}
-        for slot, frame in self.manifest["references"].items():
-            ref_path = self.root / frame["local"]
-            ref_img = cv2.imread(str(ref_path))
-            if ref_img is None:
-                raise FileNotFoundError(f"Gagal membaca foto acuan: {ref_path}")
-            resized_ref = cv2.resize(ref_img, self.work_size, interpolation=cv2.INTER_AREA)
-            self.references[str(slot)] = cv2.cvtColor(resized_ref, cv2.COLOR_BGR2GRAY)
 
         self.metrics_rows: list[dict] = []
         metrics_path = self.root / "results" / "metrik.csv"
@@ -147,17 +132,20 @@ class ParkingDemoEngine:
             with metrics_path.open(encoding="utf-8") as handle:
                 self.metrics_rows = list(csv.DictReader(handle))
 
-        self.svm_failed_images: set[str] = set()
+        self.evaluated_predictions: dict[str, dict[str, dict[str, int]]] = {}
+        svm_failed_images: set[str] = set()
         preds_path = self.root / "results" / "prediksi_uji.csv"
         if preds_path.is_file():
             with preds_path.open(encoding="utf-8") as handle:
                 for row in csv.DictReader(handle):
+                    by_slot = self.evaluated_predictions.setdefault(row["citra"], {})
+                    by_slot[row["petak"]] = {method: int(row[method]) for method in (*SCENARIOS, "hog_svm")}
                     if int(row["label"]) != int(row["hog_svm"]):
-                        self.svm_failed_images.add(row["citra"])
+                        svm_failed_images.add(row["citra"])
 
         self.test_frames: dict[str, dict] = {}
         self.test_frame_list: list[dict] = []
-        for frame in self.manifest["frames"]:
+        for frame in manifest["frames"]:
             if frame["split"] == "test":
                 self.test_frames[frame["local"]] = frame
                 self.test_frame_list.append(
@@ -167,26 +155,27 @@ class ParkingDemoEngine:
                         "date": frame["date"],
                         "weather": frame["weather"],
                         "weather_label": WEATHER_LABELS.get(frame["weather"], frame["weather"]),
-                        "svm_failed": frame["local"] in self.svm_failed_images,
+                        "svm_failed": frame["local"] in svm_failed_images,
                     }
                 )
 
     def predict_bgr(
         self,
         bgr_image: np.ndarray,
-        method: str = "hog_svm",
+        method: str = "klasik_lengkap",
         frame_meta: dict | None = None,
         stage_slot: str = "1",
         source_name: str = "unggahan",
     ) -> dict:
         """Memprediksi status empat petak dan mengembalikan hasil siap tampil (JSON)."""
-        if method not in ("hog_svm", "baseline", "klasik_lengkap"):
+        if method != "hog_svm" and method not in SCENARIOS:
             raise ValueError(f"Metode tidak dikenal: {method}")
         if stage_slot not in self.slots:
             stage_slot = self.slots[0]
 
-        resized = cv2.resize(bgr_image, self.work_size, interpolation=cv2.INTER_AREA)
-        gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+        if bgr_image.shape[1::-1] != self.work_size:
+            raise ValueError("Foto harus berukuran 1280 × 720 piksel.")
+        gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
 
         slot_results: list[dict] = []
         stage_images: list[dict] = []
@@ -212,18 +201,13 @@ class ParkingDemoEngine:
             scenario_params = SCENARIOS[method]
             diff_thresh = self.params["thresholds"][method]["difference_threshold"]
             occ_thresh = self.params["thresholds"][method]["occupancy_threshold"]
+            current, diff, changes, new_edges, combined, final_mask = classical_stages(
+                gray, self.reference, self.region, scenario_params, diff_thresh
+            )
             for slot in self.slots:
                 mask = self.masks[slot]
-                stages = classical_stages(
-                    gray,
-                    self.references[slot],
-                    self.region,
-                    scenario_params,
-                    diff_thresh,
-                )
-                ratio = float(stages[-1][mask].mean())
+                ratio = float(final_mask[mask].mean())
                 pred = int(ratio >= occ_thresh)
-                patch = extract_patch_64(gray, mask)
                 slot_results.append(
                     {
                         "slot": slot,
@@ -231,23 +215,25 @@ class ParkingDemoEngine:
                         "status": self.classes[pred],
                         "indicator_name": f"Rasio piksel aktif (ambang {occ_thresh:.0%})",
                         "indicator_value": f"{ratio:.1%}",
-                        "patch_data_url": encode_png_data_url(patch),
+                        "patch_data_url": encode_png_data_url(extract_patch_64(gray, mask)),
                     }
                 )
-                if slot == stage_slot:
-                    current, diff, changes, new_edges, combined, final_mask = stages
-                    stage_defs = [
-                        ("1. Citra Kerja / Normalisasi", current),
-                        ("2. Selisih Absolut", diff),
-                        (f"3. Mask Selisih (>{diff_thresh})", (changes * 255).astype(np.uint8)),
-                        ("4. Tepi Baru (Canny)", (new_edges * 255).astype(np.uint8)),
-                        ("5. Gabungan OR", (combined * 255).astype(np.uint8)),
-                        ("6. Hasil Morfologi", (final_mask * 255).astype(np.uint8)),
-                    ]
-                    stage_images = [
-                        {"title": title, "data_url": encode_png_data_url(img)}
-                        for title, img in stage_defs
-                    ]
+            normalized, edges, morphology = scenario_params
+            stages = [
+                ("Acuan kosong", self.reference),
+                ("Normalisasi P5–P95" if normalized else "Grayscale", current),
+                ("Selisih absolut", diff),
+                (f"Mask selisih (>{diff_thresh})", changes * 255),
+            ]
+            if edges:
+                stages.extend([("Tepi baru Canny", new_edges * 255), ("Gabungan OR", combined * 255)])
+            if morphology:
+                stages.append(("Opening dan closing", final_mask * 255))
+            x, y, width, height = cv2.boundingRect(self.polygons[stage_slot])
+            stage_images = [
+                {"title": title, "data_url": encode_png_data_url(image[y:y + height, x:x + width])}
+                for title, image in stages
+            ]
 
         correct_count: int | None = None
         if frame_meta is not None:
@@ -259,7 +245,7 @@ class ParkingDemoEngine:
                 if item["match"]:
                     correct_count += 1
 
-        annotated = draw_overlay(resized, slot_results, self.polygons)
+        annotated = draw_overlay(bgr_image, slot_results, self.polygons)
         empty_count = sum(1 for item in slot_results if item["pred"] == 0)
         occupied_count = len(slot_results) - empty_count
 
@@ -279,36 +265,47 @@ class ParkingDemoEngine:
             "stages": stage_images,
         }
 
-    def predict_test_frame(self, local_path: str, method: str = "hog_svm", stage_slot: str = "1") -> dict:
+    def predict_test_frame(self, local_path: str, method: str = "klasik_lengkap", stage_slot: str = "1") -> dict:
         """Memprediksi salah satu dari 36 foto uji yang terdaftar di manifest."""
         if local_path not in self.test_frames:
             raise KeyError(f"Foto uji tidak ditemukan: {local_path}")
         frame = self.test_frames[local_path]
-        img = cv2.imread(str(self.root / frame["local"]))
-        if img is None:
-            raise FileNotFoundError(f"Gagal membaca gambar: {frame['local']}")
-        return self.predict_bgr(
+        img = read_frame(self.root, frame)
+        result = self.predict_bgr(
             bgr_image=img,
             method=method,
             frame_meta=frame,
             stage_slot=stage_slot,
             source_name=Path(frame["local"]).name,
         )
+        stored = self.evaluated_predictions.get(local_path, {})
+        if set(stored) == set(self.slots):
+            result["comparison"] = {
+                name: [self.classes[stored[slot][name]] for slot in self.slots]
+                for name in (*SCENARIOS, "hog_svm")
+            }
+        return result
 
     def predict_uploaded_base64(
         self,
         image_base64: str,
         filename: str = "unggahan.jpg",
-        method: str = "hog_svm",
+        method: str = "klasik_lengkap",
         stage_slot: str = "1",
     ) -> dict:
         """Memprediksi citra yang diunggah pengguna dalam format base64/data URL."""
         raw_b64 = image_base64.split(",", 1)[1] if "," in image_base64 else image_base64
-        raw_bytes = base64.b64decode(raw_b64)
+        invalid_image = "File yang diunggah harus berupa JPG atau PNG yang valid."
+        try:
+            raw_bytes = base64.b64decode(raw_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(invalid_image) from exc
+        if not raw_bytes.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+            raise ValueError(invalid_image)
         arr = np.frombuffer(raw_bytes, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None:
-            raise ValueError("File yang diunggah bukan gambar valid (JPG/PNG).")
+            raise ValueError(invalid_image)
         return self.predict_bgr(
             bgr_image=img,
             method=method,
@@ -318,7 +315,7 @@ class ParkingDemoEngine:
         )
 
 
-HTML_PAGE = """<!DOCTYPE html>
+HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
@@ -600,9 +597,12 @@ HTML_PAGE = """<!DOCTYPE html>
       <div>
         <label for="methodSelect">Metode Klasifikasi</label>
         <select id="methodSelect">
-          <option value="hog_svm">HOG + SVM (Utama · F1 0,957)</option>
-          <option value="baseline">Baseline · Grayscale (F1 0,858)</option>
-          <option value="klasik_lengkap">Klasik Lengkap (F1 0,470)</option>
+          <option value="klasik_lengkap">Metode usulan lengkap</option>
+          <option value="baseline">Baseline</option>
+          <option value="tanpa_normalisasi">Ablasi tanpa normalisasi</option>
+          <option value="tanpa_canny">Ablasi tanpa Canny</option>
+          <option value="tanpa_morfologi">Ablasi tanpa morfologi</option>
+          <option value="hog_svm">HOG + SVM (pembanding tambahan)</option>
         </select>
       </div>
 
@@ -627,7 +627,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <label for="fileInput">Pilih File Gambar (.jpg / .png)</label>
         <input id="fileInput" type="file" accept="image/jpeg,image/png" />
         <div class="notice" style="margin-top: 10px;">
-          Koordinat 4 poligon bersifat tetap untuk sudut kamera PKLot UFPR04. Foto dari sudut kamera lain tidak akan tepat.
+          Gunakan JPG atau PNG 1280 × 720 dari kamera dan sudut PKLot UFPR04 yang sama. Empat poligon tetap mengikuti kalibrasi kamera tersebut.
         </div>
       </div>
 
@@ -644,7 +644,7 @@ HTML_PAGE = """<!DOCTYPE html>
         Aplikasi demo menampilkan prediksi kosong/terisi pada 4 petak parkir (ID 1–4) dan jumlah petak kosong dari citra kamera tetap PKLot UFPR04.
       </p>
 
-      <div id="errorBox" class="error-banner hidden"></div>
+      <div id="errorBox" class="error-banner hidden" role="alert"></div>
 
       <div class="metrics-grid">
         <div class="card">
@@ -660,7 +660,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <div class="card">
           <div class="metric-label">Metode Aktif</div>
           <div id="metricMethod" class="metric-val" style="font-size:1.25rem;">-</div>
-          <div id="metricMethodSub" class="metric-sub">Ukuran kerja 960×540</div>
+          <div id="metricMethodSub" class="metric-sub">–</div>
         </div>
         <div class="card">
           <div class="metric-label">Info Foto / Acuan</div>
@@ -696,8 +696,8 @@ HTML_PAGE = """<!DOCTYPE html>
             </table>
             <div id="mismatchNotice" class="notice hidden" style="margin-top:12px;"></div>
             <div class="actions">
-              <button id="downloadPngBtn" class="btn-secondary" type="button">Unduh Gambar PNG</button>
-              <button id="downloadCsvBtn" class="btn-secondary" type="button">Unduh Status CSV</button>
+              <button id="downloadPngBtn" class="btn-secondary" type="button" disabled>Unduh Gambar PNG</button>
+              <button id="downloadCsvBtn" class="btn-secondary" type="button" disabled>Unduh Status CSV</button>
             </div>
           </div>
         </div>
@@ -705,7 +705,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
       <section id="processTab" class="tab-panel">
         <div class="card" style="margin-bottom: 16px;">
-          <h2>Potongan 4 Petak (64×64) untuk Ekstraksi Fitur HOG</h2>
+          <h2>Potongan empat petak (64 × 64)</h2>
           <p class="muted" style="margin:0;">
             Area di luar poligon diisi nilai median piksel di dalam petak agar mobil di petak sebelah tidak mengganggu fitur.
           </p>
@@ -716,10 +716,10 @@ HTML_PAGE = """<!DOCTYPE html>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
             <div>
               <h2 style="margin-bottom:2px;">Tahapan Pengolahan Metode Klasik</h2>
-              <p class="muted" style="margin:0;">Tampil saat metode Baseline atau Metode Klasik Lengkap dipilih.</p>
+              <p class="muted" style="margin:0;">Tampilan dibatasi pada kotak pembatas petak yang dipilih.</p>
             </div>
             <div style="width:160px;">
-              <select id="stageSlotSelect">
+              <select id="stageSlotSelect" aria-label="Petak untuk visualisasi tahapan">
                 <option value="1">Petak 1</option>
                 <option value="2">Petak 2</option>
                 <option value="3">Petak 3</option>
@@ -728,7 +728,7 @@ HTML_PAGE = """<!DOCTYPE html>
             </div>
           </div>
           <div id="stagesEmptyInfo" class="muted" style="margin-top:12px;">
-            Ubah <strong>Metode Klasifikasi</strong> di panel kiri ke <strong>Baseline</strong> atau <strong>Metode Klasik Lengkap</strong> untuk melihat visualisasi mask tiap tahap.
+            Pilih salah satu metode klasik untuk melihat tahap pengolahan citra.
           </div>
           <div id="stagesGrid" class="stages-grid hidden"></div>
         </div>
@@ -751,11 +751,20 @@ HTML_PAGE = """<!DOCTYPE html>
           </table>
         </div>
 
+        <div id="frameComparison" class="card hidden" style="margin-bottom: 16px;">
+          <h2>Prediksi per metode pada foto ini</h2>
+          <p id="comparisonCaption" class="muted"></p>
+          <table>
+            <thead><tr><th>Skenario</th><th>Petak 1</th><th>Petak 2</th><th>Petak 3</th><th>Petak 4</th></tr></thead>
+            <tbody id="frameComparisonBody"></tbody>
+          </table>
+        </div>
+
         <div class="card">
           <h2>Kendala &amp; Keterbatasan Sistem</h2>
           <ul>
-            <li><strong>Metode klasik lengkap belum mencapai target 0,85</strong> (Macro-F1 <strong>0,4696</strong>): 51 dari 56 petak kosong salah terbaca mobil karena normalisasi P5–P95 pada area gabungan 4 petak sensitif terhadap kehadiran mobil di petak sebelah, dan penggabungan OR dengan Canny menambah noise dari bayangan serta tekstur aspal.</li>
-            <li><strong>Model utama (HOG + Linear SVM)</strong> mencapai Macro-F1 <strong>0,9569</strong> (138/144 benar), namun masih memiliki <strong>6 kesalahan</strong> (mobil terbaca kosong) yang seluruhnya terjadi pada kondisi <strong>berawan/redup</strong>.</li>
+            <li id="proposalTarget">Target proposal untuk metode lengkap adalah Macro-F1 ≥ 0,85.</li>
+            <li>HOG + SVM merupakan pembanding tambahan. Hasil per cuaca bergantung pada jumlah sampel.</li>
             <li><strong>Kamera &amp; cakupan objek tetap</strong>: koordinat poligon dan model disusun untuk 4 petak pada kamera tetap PKLot UFPR04 dan belum dilatih membedakan mobil dari motor atau objek lain.</li>
           </ul>
           <p class="muted" style="margin-top:14px; border-top:1px solid var(--border); padding-top:10px;">
@@ -776,6 +785,7 @@ HTML_PAGE = """<!DOCTYPE html>
       uploadedDataUrl: null,
       uploadedFilename: "",
       lastResult: null,
+      requestId: 0,
     };
 
     const el = (id) => document.getElementById(id);
@@ -783,7 +793,10 @@ HTML_PAGE = """<!DOCTYPE html>
     const METHOD_NAMES = {
       hog_svm: "HOG + SVM",
       baseline: "Baseline",
-      klasik_lengkap: "Klasik Lengkap",
+      klasik_lengkap: "Metode usulan lengkap",
+      tanpa_normalisasi: "Tanpa normalisasi",
+      tanpa_canny: "Tanpa Canny",
+      tanpa_morfologi: "Tanpa morfologi",
     };
 
     function showError(msg) {
@@ -818,6 +831,20 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     async function runPrediction() {
+      const requestId = ++state.requestId;
+      state.lastResult = null;
+      el("downloadPngBtn").disabled = true;
+      el("downloadCsvBtn").disabled = true;
+      el("annotatedImg").removeAttribute("src");
+      ["imageCaption", "slotsTableBody", "patchesGrid", "stagesGrid", "mismatchNotice"].forEach(
+        (id) => el(id).textContent = ""
+      );
+      el("mismatchNotice").classList.add("hidden");
+      el("stagesGrid").classList.add("hidden");
+      el("stagesEmptyInfo").classList.remove("hidden");
+      el("frameComparison").classList.add("hidden");
+      ["metricEmpty", "metricOccupied", "metricMethod", "metricMethodSub", "metricMatch", "metricWeather"]
+        .forEach((id) => el(id).textContent = "–");
       showError("");
       const method = el("methodSelect").value;
       const stage_slot = el("stageSlotSelect").value;
@@ -845,13 +872,16 @@ HTML_PAGE = """<!DOCTYPE html>
           body: JSON.stringify(payload),
         });
         const data = await resp.json();
+        if (requestId !== state.requestId) return;
         if (!resp.ok) {
           throw new Error(data.error || "Terjadi kesalahan saat memproses gambar.");
         }
         state.lastResult = data;
         renderResult(data);
+        el("downloadPngBtn").disabled = false;
+        el("downloadCsvBtn").disabled = false;
       } catch (err) {
-        showError(err.message);
+        if (requestId === state.requestId) showError(err.message);
       }
     }
 
@@ -904,6 +934,22 @@ HTML_PAGE = """<!DOCTYPE html>
         mismatch.classList.add("hidden");
       }
 
+      const comparison = el("frameComparison");
+      comparison.classList.toggle("hidden", !data.comparison);
+      if (data.comparison) {
+        el("comparisonCaption").textContent = data.source_name;
+        const rows = el("frameComparisonBody");
+        rows.textContent = "";
+        const addComparisonRow = (name, statuses) => {
+          const row = rows.insertRow();
+          [name, ...statuses].forEach((value) => row.insertCell().textContent = value);
+        };
+        addComparisonRow("Label XML", data.slots.map((slot) => slot.ground_truth));
+        Object.entries(data.comparison).forEach(([method, statuses]) =>
+          addComparisonRow(METHOD_NAMES[method], statuses)
+        );
+      }
+
       const patchesGrid = el("patchesGrid");
       patchesGrid.innerHTML = "";
       data.slots.forEach((s) => {
@@ -953,7 +999,7 @@ HTML_PAGE = """<!DOCTYPE html>
           : [s.slot, s.status, s.indicator_value];
         lines.push(cols.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
       });
-      const blob = new Blob([lines.join("\\n")], { type: "text/csv;charset=utf-8;" });
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -975,9 +1021,14 @@ HTML_PAGE = """<!DOCTYPE html>
       const mBody = el("metricsTableBody");
       mBody.innerHTML = "";
       (metricsData.metrics || []).forEach((m) => {
+        if (m.skenario === "klasik_lengkap") {
+          const score = Number(m.macro_f1);
+          el("proposalTarget").textContent =
+            `Macro-F1 usulan ${score.toFixed(4)} • target 0,85 ${score >= 0.85 ? "tercapai" : "belum tercapai"}.`;
+        }
         const tr = document.createElement("tr");
         tr.innerHTML = `
-          <td><strong>${m.skenario}</strong></td>
+          <td><strong>${METHOD_NAMES[m.skenario]}</strong></td>
           <td>${Number(m.macro_f1).toFixed(4)}</td>
           <td>${(Number(m.accuracy) * 100).toFixed(2)}%</td>
           <td>${m.kosong_dibaca_mobil}</td>
@@ -1002,7 +1053,7 @@ HTML_PAGE = """<!DOCTYPE html>
       el("modeDatasetBtn").classList.remove("active");
       el("datasetControls").classList.add("hidden");
       el("uploadControls").classList.remove("hidden");
-      if (state.uploadedDataUrl) runPrediction();
+      runPrediction();
     });
 
     el("filterSelect").addEventListener("change", populateFrameSelect);
@@ -1015,12 +1066,20 @@ HTML_PAGE = """<!DOCTYPE html>
     el("fileInput").addEventListener("change", (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
-      state.uploadedFilename = file.name;
+      state.uploadedDataUrl = null;
+      runPrediction();
+      if (file.size > 14 * 1024 * 1024) {
+        showError("Ukuran foto maksimal 14 MB.");
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
+        if (event.target.files?.[0] !== file) return;
+        state.uploadedFilename = file.name;
         state.uploadedDataUrl = reader.result;
-        runPrediction();
+        if (state.mode === "upload") runPrediction();
       };
+      reader.onerror = () => showError("File gagal dibaca.");
       reader.readAsDataURL(file);
     });
 
@@ -1083,8 +1142,10 @@ def create_handler(engine: ParkingDemoEngine):
                     raise ValueError("Ukuran permintaan tidak valid (maksimal 20 MB).")
                 raw = self.rfile.read(content_length)
                 body = json.loads(raw.decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Permintaan harus berupa objek JSON.")
                 mode = body.get("mode", "dataset")
-                method = body.get("method", "hog_svm")
+                method = body.get("method", "klasik_lengkap")
                 stage_slot = str(body.get("stage_slot", "1"))
 
                 if mode == "dataset":
@@ -1135,4 +1196,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8000, help="Port server lokal (default: 8000)")
     parser.add_argument("--no-browser", action="store_true", help="Jangan buka browser secara otomatis")
     args = parser.parse_args()
-    serve(host=args.host, port=args.port, open_browser=not args.no_browser)
+    try:
+        serve(host=args.host, port=args.port, open_browser=not args.no_browser)
+    except (OSError, KeyError, ValueError) as exc:
+        parser.exit(1, f"Demo gagal dimulai: {exc}\n")

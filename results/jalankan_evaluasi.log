@@ -1,0 +1,62 @@
+[
+  {
+    "skenario": "baseline",
+    "observasi": 144,
+    "macro_f1": 0.9552145967240306,
+    "accuracy": 0.9583333333333334,
+    "kosong_dibaca_mobil": 6,
+    "mobil_dibaca_kosong": 0,
+    "selisih_terhadap_baseline": 0.0,
+    "selisih_terhadap_lengkap": 0.5759042518964445
+  },
+  {
+    "skenario": "klasik_lengkap",
+    "observasi": 144,
+    "macro_f1": 0.3793103448275862,
+    "accuracy": 0.6111111111111112,
+    "kosong_dibaca_mobil": 56,
+    "mobil_dibaca_kosong": 0,
+    "selisih_terhadap_baseline": -0.5759042518964445,
+    "selisih_terhadap_lengkap": 0.0
+  },
+  {
+    "skenario": "tanpa_normalisasi",
+    "observasi": 144,
+    "macro_f1": 0.3793103448275862,
+    "accuracy": 0.6111111111111112,
+    "kosong_dibaca_mobil": 56,
+    "mobil_dibaca_kosong": 0,
+    "selisih_terhadap_baseline": -0.5759042518964445,
+    "selisih_terhadap_lengkap": 0.0
+  },
+  {
+    "skenario": "tanpa_canny",
+    "observasi": 144,
+    "macro_f1": 0.3793103448275862,
+    "accuracy": 0.6111111111111112,
+    "kosong_dibaca_mobil": 56,
+    "mobil_dibaca_kosong": 0,
+    "selisih_terhadap_baseline": -0.5759042518964445,
+    "selisih_terhadap_lengkap": 0.0
+  },
+  {
+    "skenario": "tanpa_morfologi",
+    "observasi": 144,
+    "macro_f1": 0.3793103448275862,
+    "accuracy": 0.6111111111111112,
+    "kosong_dibaca_mobil": 56,
+    "mobil_dibaca_kosong": 0,
+    "selisih_terhadap_baseline": -0.5759042518964445,
+    "selisih_terhadap_lengkap": 0.0
+  },
+  {
+    "skenario": "hog_svm",
+    "observasi": 144,
+    "macro_f1": 0.94987817612252,
+    "accuracy": 0.9513888888888888,
+    "kosong_dibaca_mobil": 0,
+    "mobil_dibaca_kosong": 7,
+    "selisih_terhadap_baseline": -0.0053364206015106275,
+    "selisih_terhadap_lengkap": 0.5705678312949338
+  }
+]

@@ -1,0 +1,7 @@
+skenario,kosong_ke_kosong,kosong_ke_terisi,terisi_ke_kosong,terisi_ke_terisi
+baseline,50,6,0,88
+klasik_lengkap,0,56,0,88
+tanpa_normalisasi,0,56,0,88
+tanpa_canny,0,56,0,88
+tanpa_morfologi,0,56,0,88
+hog_svm,56,0,7,81

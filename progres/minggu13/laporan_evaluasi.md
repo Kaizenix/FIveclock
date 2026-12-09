@@ -1,10 +1,12 @@
 # Evaluasi Fiveclock per 25 November 2026
 
+Dokumen ini mengarsipkan konfigurasi November. [Laporan akhir](../../docs/laporan_akhir.md) memuat evaluasi dengan satu acuan kosong dan citra kerja 1280 × 720.
+
 Saya rangkum pengujian data asli sampai 25 November sebagai bahan evaluasi kelompok dan asistensi. Laporan ini memuat hasil enam skenario serta bagian yang masih perlu diperiksa sebelum laporan akhir disusun.
 
 [Halaman utama](../../README.md) · [Tugas anggota minggu ini](README.md) · [Notebook evaluasi](../../Fiveclock_Evaluasi_25_November.ipynb)
 
-Angka pada laporan mengacu pada [results/metrik.csv](../../results/metrik.csv). Penjelasan file data ada di [data/README.md](../../data/README.md), sedangkan daftar keluaran ada di [results/README.md](../../results/README.md).
+Angka pada laporan mengacu pada [metrik pada snapshot November](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/results/metrik.csv). Penjelasan file data ada di [data/README.md](../../data/README.md), sedangkan daftar keluaran ada di [results/README.md](../../results/README.md).
 
 ## Data dan protokol
 
@@ -50,7 +52,7 @@ Metode klasik lengkap mencapai macro-F1 0,4696. Sebanyak 51 dari 56 petak kosong
 
 ## Kasus gagal dan keterbatasan
 
-Enam salah prediksi SVM terdapat pada foto berawan. Crop kasus gagal tersedia pada results/kasus_gagal_svm.png. Citra mencakup kondisi redup atau kabur serta perubahan penampilan mobil. Penyebab tiap kesalahan memerlukan pengujian lanjutan, sehingga atribut tersebut diperlakukan sebagai observasi visual.
+Enam salah prediksi SVM terdapat pada foto berawan. Crop kasus gagal tersedia pada [gambar historis](kasus_gagal_svm.png). Citra mencakup kondisi redup atau kabur serta perubahan penampilan mobil. Penyebab tiap kesalahan memerlukan pengujian lanjutan, sehingga atribut tersebut diperlakukan sebagai observasi visual.
 
 Evaluasi memakai empat petak dari satu kamera dan hanya tiga tanggal uji. Foto yang berbeda tetap dapat memuat mobil yang sama. Hasil menggambarkan perpindahan tanggal pada petak yang sudah dikenal. Pengujian pada petak dan kamera baru memerlukan pembagian data tambahan. Skor per cuaca bersifat deskriptif, terutama kategori hujan yang hanya terdiri atas 12 observasi petak.
 
