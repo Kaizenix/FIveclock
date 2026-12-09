@@ -1,4 +1,4 @@
-"""Aplikasi demo web lokal untuk deteksi status empat petak parkir PKLot UFPR04 (Fiveclock).
+"""Aplikasi demo web lokal untuk deteksi status petak parkir PKLot UFPR04 (Fiveclock).
 
 Tidak memerlukan library tambahan di luar requirements.txt.
 Jalankan:
@@ -24,7 +24,7 @@ import cv2
 import joblib
 import numpy as np
 
-from batch_ufpr04 import Calibration, load_calibration
+from batch_ufpr04 import Calibration, UFPR04_SLOTS, load_calibration
 from parking import (CLASS_NAMES, OCCUPANCIES, SCENARIOS, SIZE, THRESHOLDS,
                      classical_stages, extract_patch_64, feature, mask_for, read_frame)
 
@@ -49,7 +49,7 @@ def encode_png_data_url(image: np.ndarray) -> str:
 
 
 def draw_overlay(resized_bgr: np.ndarray, results: list[dict], polygons: dict[str, np.ndarray]) -> np.ndarray:
-    """Menggambar poligon semi-transparan dan label status empat petak pada foto."""
+    """Menggambar poligon, nomor, dan status petak pada foto."""
     overlay = resized_bgr.copy()
     canvas = resized_bgr.copy()
 
@@ -65,6 +65,15 @@ def draw_overlay(resized_bgr: np.ndarray, results: list[dict], polygons: dict[st
         pts = polygons[slot]
         color = COLOR_OCCUPIED_BGR if item["pred"] == 1 else COLOR_EMPTY_BGR
         cv2.polylines(canvas, [pts], True, color, 2, cv2.LINE_AA)
+
+        if len(results) > 4:
+            cx, cy = map(int, pts.mean(axis=0))
+            (tw, th), _ = cv2.getTextSize(slot, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+            cv2.rectangle(canvas, (cx - tw // 2 - 3, cy - th - 1),
+                          (cx + tw // 2 + 3, cy + 4), color, -1)
+            cv2.putText(canvas, slot, (cx - tw // 2, cy), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45, (255, 255, 255), 1, cv2.LINE_AA)
+            continue
 
         short_status = "Mobil" if item["pred"] == 1 else "Kosong"
         text = f"P{slot}: {short_status}"
@@ -89,7 +98,7 @@ def draw_overlay(resized_bgr: np.ndarray, results: list[dict], polygons: dict[st
 
 
 class ParkingDemoEngine:
-    """Memuat model, data manifest, dan menjalankan inferensi status empat petak."""
+    """Memuat model, data manifest, dan menjalankan inferensi status petak."""
 
     def __init__(self, root: Path = ROOT, dataset_ufpr04: Path | None = None) -> None:
         self.root = Path(root)
@@ -162,6 +171,7 @@ class ParkingDemoEngine:
                 )
 
         self.full_dataset = dataset_ufpr04 is not None
+        self.upload_profiles = []
         if dataset_ufpr04 is not None:
             self.load_full_dataset(dataset_ufpr04)
 
@@ -170,6 +180,8 @@ class ParkingDemoEngine:
         results = self.root / "results/ufpr04_lengkap"
         weather_keys = {"cerah": "sunny", "berawan": "cloudy", "hujan": "rainy"}
         batch = json.loads((results / "manifest_batch.json").read_text())
+        if batch["slots"] != len(UFPR04_SLOTS):
+            raise ValueError("Hasil batch harus memuat semua 28 petak UFPR04. Jalankan batch_ufpr04.py.")
         for filename in ("parameter.json", "hog_svm.joblib"):
             digest = hashlib.sha256((self.root / "results" / filename).read_bytes()).hexdigest()
             if digest != batch["input_config"][filename]:
@@ -204,11 +216,16 @@ class ParkingDemoEngine:
             raise ValueError("CSV UFPR04 lengkap harus memuat 3.791 foto.")
         for local, frame in self.test_frames.items():
             preds = self.evaluated_predictions[local]
+            if set(preds) != set(UFPR04_SLOTS):
+                raise ValueError(f"Prediksi 28 petak belum lengkap: {local}")
             self.test_frame_list.append(dict(
                 local=local, name=Path(local).name, date=frame["date"], weather=frame["weather"],
                 weather_label=WEATHER_LABELS[frame["weather"]],
                 svm_failed=any(preds[slot]["hog_svm"] != label["label"] for slot, label in frame["spaces"].items()),
             ))
+        for name in sorted(self.ufpr04_calibrations, key=lambda name: name != "roi_proposal"):
+            dates = [frame["date"] for frame in self.test_frames.values() if frame["roi_profile"] == name]
+            self.upload_profiles.append(dict(id=name, label=f"{min(dates)} s.d. {max(dates)}"))
 
         with (results / "metrik_ufpr04.csv").open(newline="", encoding="utf-8") as handle:
             self.metrics_rows = [row for row in csv.DictReader(handle)
@@ -223,22 +240,23 @@ class ParkingDemoEngine:
         source_name: str = "unggahan",
         calibration: Calibration | None = None,
     ) -> dict:
-        """Memprediksi status empat petak dan mengembalikan hasil siap tampil (JSON)."""
+        """Memprediksi status petak dan mengembalikan hasil siap tampil (JSON)."""
         if method != "hog_svm" and method not in SCENARIOS:
             raise ValueError(f"Metode tidak dikenal: {method}")
-        if stage_slot not in self.slots:
-            stage_slot = self.slots[0]
+        calibration = calibration or self.original_calibration
+        slots = tuple(calibration.masks)
+        if stage_slot not in calibration.masks:
+            stage_slot = slots[0]
 
         if bgr_image.shape[1::-1] != self.work_size:
             raise ValueError("Foto harus berukuran 1280 × 720 piksel.")
         gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
-        calibration = calibration or self.original_calibration
 
         slot_results: list[dict] = []
         stage_images: list[dict] = []
 
         if method == "hog_svm":
-            for slot in self.slots:
+            for slot in slots:
                 mask = calibration.masks[slot]
                 vec = feature(gray, mask).reshape(1, -1)
                 pred = int(self.model.predict(vec)[0])
@@ -261,7 +279,7 @@ class ParkingDemoEngine:
             current, diff, changes, new_edges, combined, final_mask = classical_stages(
                 gray, calibration.reference, calibration.region, scenario_params, diff_thresh
             )
-            for slot in self.slots:
+            for slot in slots:
                 mask = calibration.masks[slot]
                 ratio = float(final_mask[mask].mean())
                 pred = int(ratio >= occ_thresh)
@@ -341,9 +359,10 @@ class ParkingDemoEngine:
             calibration=calibration,
         )
         stored = self.evaluated_predictions.get(local_path, {})
-        if set(stored) == set(self.slots):
+        slots = [item["slot"] for item in result["slots"]]
+        if set(stored) == set(slots):
             result["comparison"] = {
-                name: [self.classes[stored[slot][name]] for slot in self.slots]
+                name: [self.classes[stored[slot][name]] for slot in slots]
                 for name in (*SCENARIOS, "hog_svm")
             }
         return result
@@ -354,6 +373,7 @@ class ParkingDemoEngine:
         filename: str = "unggahan.jpg",
         method: str = "klasik_lengkap",
         stage_slot: str = "1",
+        roi_profile: str | None = None,
     ) -> dict:
         """Memprediksi citra yang diunggah pengguna dalam format base64/data URL."""
         raw_b64 = image_base64.split(",", 1)[1] if "," in image_base64 else image_base64
@@ -368,12 +388,18 @@ class ParkingDemoEngine:
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None:
             raise ValueError(invalid_image)
+        calibration = None
+        if self.full_dataset:
+            calibration = self.ufpr04_calibrations.get(roi_profile or "roi_proposal")
+            if calibration is None:
+                raise ValueError("Pilih profil ROI UFPR04 yang valid.")
         return self.predict_bgr(
             bgr_image=img,
             method=method,
             frame_meta=None,
             stage_slot=stage_slot,
             source_name=filename,
+            calibration=calibration,
         )
 
 
@@ -570,6 +596,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       white-space: nowrap;
     }
     .nowrap { white-space: nowrap; }
+    .table-scroll { overflow-x: auto; }
     .badge.empty { background: var(--green-bg); color: var(--green); }
     .badge.occupied { background: var(--red-bg); color: var(--red); }
     .badge.ok { background: var(--green-bg); color: var(--green); }
@@ -645,7 +672,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <aside>
       <div>
         <h2>Pengaturan Demo</h2>
-        <p class="muted" style="margin:0;">Fiveclock · PKLot UFPR04 (4 petak)</p>
+        <p class="muted" style="margin:0;">Fiveclock · PKLot UFPR04</p>
       </div>
 
       <div>
@@ -692,8 +719,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="uploadControls" class="hidden">
         <label for="fileInput">Pilih File Gambar (.jpg / .png)</label>
         <input id="fileInput" type="file" accept="image/jpeg,image/png" />
+        <div id="uploadProfileControls" class="hidden">
+          <label for="uploadProfile">Profil ROI sesuai posisi kamera</label>
+          <select id="uploadProfile"></select>
+        </div>
         <div class="notice" style="margin-top: 10px;">
-          Gunakan JPG atau PNG 1280 × 720 dari kamera dan sudut PKLot UFPR04 yang sama. Unggahan bebas memakai posisi kamera pada kalibrasi proposal. Pilih foto dari dataset untuk memakai profil ROI yang sesuai dengan tanggalnya.
+          Gunakan JPG atau PNG 1280 × 720 dari kamera UFPR04 dengan posisi yang sesuai profil ROI.
         </div>
       </div>
 
@@ -707,7 +738,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <main>
       <h1>Fiveclock — Deteksi Status Slot Parkir Mobil</h1>
       <p class="subtitle">
-        Aplikasi demo menampilkan prediksi kosong/terisi pada 4 petak parkir (ID 1–4) dan jumlah petak kosong dari citra kamera tetap PKLot UFPR04.
+        Periksa status setiap petak dan jumlah petak kosong pada foto kamera UFPR04.
       </p>
 
       <div id="errorBox" class="error-banner hidden" role="alert"></div>
@@ -716,7 +747,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div class="card">
           <div class="metric-label">Petak Kosong</div>
           <div id="metricEmpty" class="metric-val">-</div>
-          <div class="metric-sub">Dari 4 petak terpantau</div>
+          <div class="metric-sub" id="monitoredSlots">Petak terpantau</div>
         </div>
         <div class="card">
           <div class="metric-label">Terisi Mobil</div>
@@ -744,11 +775,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <section id="resultTab" class="tab-panel active">
         <div class="result-grid">
           <div class="card">
-            <img id="annotatedImg" class="preview-img" alt="Hasil prediksi empat petak parkir" />
+            <img id="annotatedImg" class="preview-img" alt="Hasil prediksi petak parkir" />
             <div id="imageCaption" class="muted" style="margin-top:8px;"></div>
           </div>
           <div class="card">
-            <h2>Status Empat Petak</h2>
+            <h2>Status Petak</h2>
             <table>
               <thead>
                 <tr>
@@ -771,7 +802,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <section id="processTab" class="tab-panel">
         <div class="card" style="margin-bottom: 16px;">
-          <h2>Potongan empat petak (64 × 64)</h2>
+          <h2>Potongan petak (64 × 64)</h2>
           <p class="muted" style="margin:0;">
             Area di luar poligon diisi nilai median piksel di dalam petak agar mobil di petak sebelah tidak mengganggu fitur.
           </p>
@@ -820,10 +851,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div id="frameComparison" class="card hidden" style="margin-bottom: 16px;">
           <h2>Prediksi per metode pada foto ini</h2>
           <p id="comparisonCaption" class="muted"></p>
-          <table>
-            <thead><tr><th>Skenario</th><th>Petak 1</th><th>Petak 2</th><th>Petak 3</th><th>Petak 4</th></tr></thead>
-            <tbody id="frameComparisonBody"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table>
+              <thead><tr id="frameComparisonHeader"></tr></thead>
+              <tbody id="frameComparisonBody"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="card">
@@ -831,7 +864,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <ul>
             <li id="proposalTarget">Target proposal untuk metode lengkap adalah Macro-F1 ≥ 0,85.</li>
             <li>HOG + SVM merupakan pembanding tambahan. Hasil per cuaca bergantung pada jumlah sampel.</li>
-            <li><strong>Kamera &amp; cakupan objek tetap</strong>: koordinat poligon dan model disusun untuk 4 petak pada kamera tetap PKLot UFPR04 dan belum dilatih membedakan mobil dari motor atau objek lain.</li>
+            <li>Koordinat petak mengikuti anotasi kamera UFPR04. HOG + SVM dilatih dengan petak 1–4.</li>
           </ul>
           <p class="muted" style="margin-top:14px; border-top:1px solid var(--border); padding-top:10px;">
             <strong>Sumber Dataset &amp; Lisensi:</strong> PKLot (UFPR04) — de Almeida dkk. (2015), <em>Expert Systems with Applications</em> 42(11), 4937–4949 ·
@@ -928,6 +961,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           mode: "upload",
           image_base64: state.uploadedDataUrl,
           filename: state.uploadedFilename,
+          roi_profile: el("uploadProfile").value || null,
           method,
           stage_slot,
         };
@@ -955,6 +989,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function renderResult(data) {
       el("metricEmpty").textContent = `${data.empty_count} / ${data.total_slots}`;
+      el("monitoredSlots").textContent = `Dari ${data.total_slots} petak terpantau`;
       el("metricOccupied").textContent = `${data.occupied_count} / ${data.total_slots}`;
       el("metricMethod").textContent = METHOD_NAMES[data.method] || data.method;
       el("metricMethodSub").textContent = `Ukuran kerja ${data.work_size[0]}×${data.work_size[1]}`;
@@ -1008,6 +1043,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       comparison.classList.toggle("hidden", !data.comparison);
       if (data.comparison) {
         el("comparisonCaption").textContent = data.source_name;
+        const header = el("frameComparisonHeader");
+        header.textContent = "";
+        ["Skenario", ...data.slots.map((slot) => `Petak ${slot.slot}`)].forEach((label) => {
+          const th = document.createElement("th");
+          th.textContent = label;
+          header.appendChild(th);
+        });
         const rows = el("frameComparisonBody");
         rows.textContent = "";
         const addComparisonRow = (name, statuses) => {
@@ -1087,10 +1129,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const metricsData = await metricsResp.json();
       state.frames = framesData.frames || [];
       if (framesData.full_dataset) {
-        el("modeDatasetBtn").textContent = `UFPR04 (${state.frames.length.toLocaleString("id-ID")})`;
+        el("modeDatasetBtn").textContent = `UFPR04 (${framesData.slot_ids.length} petak)`;
         el("filterSelect").options[0].textContent = "Semua foto UFPR04";
         el("metricsHeading").textContent = "Perbandingan Enam Skenario · Tanggal Baru UFPR04";
         el("dateControls").classList.remove("hidden");
+        el("uploadProfileControls").classList.remove("hidden");
+        framesData.upload_profiles.forEach(({id, label}) => el("uploadProfile").add(new Option(label, id)));
+        el("stageSlotSelect").replaceChildren(
+          ...framesData.slot_ids.map((id) => new Option(`Petak ${id}`, id))
+        );
         [...new Set(state.frames.map((frame) => frame.date))].sort().forEach((date) =>
           el("dateSelect").add(new Option(date, date))
         );
@@ -1141,6 +1188,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     el("dateSelect").addEventListener("change", populateFrameSelect);
     el("frameSelect").addEventListener("change", runPrediction);
     el("methodSelect").addEventListener("change", runPrediction);
+    el("uploadProfile").addEventListener("change", runPrediction);
     el("stageSlotSelect").addEventListener("change", runPrediction);
     el("downloadPngBtn").addEventListener("click", downloadPng);
     el("downloadCsvBtn").addEventListener("click", downloadCsv);
@@ -1206,7 +1254,9 @@ def create_handler(engine: ParkingDemoEngine):
             if path in ("/", "/index.html"):
                 self._send_html(HTML_PAGE)
             elif path == "/api/frames":
-                self._send_json({"frames": engine.test_frame_list, "full_dataset": engine.full_dataset})
+                self._send_json({"frames": engine.test_frame_list, "full_dataset": engine.full_dataset,
+                                 "slot_ids": list(UFPR04_SLOTS) if engine.full_dataset else engine.slots,
+                                 "upload_profiles": engine.upload_profiles})
             elif path == "/api/metrics":
                 self._send_json({"metrics": engine.metrics_rows})
             else:
@@ -1242,6 +1292,7 @@ def create_handler(engine: ParkingDemoEngine):
                         filename=body.get("filename", "unggahan.jpg"),
                         method=method,
                         stage_slot=stage_slot,
+                        roi_profile=body.get("roi_profile"),
                     )
                 else:
                     raise ValueError(f"Mode tidak dikenal: {mode}")

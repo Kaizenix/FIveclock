@@ -1,8 +1,8 @@
-# Fiveclock — Deteksi status empat petak parkir
+# Fiveclock — Deteksi status petak parkir
 
-Tugas besar Pengolahan Citra Digital, kelas RA, topik 2, Institut Teknologi Sumatera. Aplikasi menentukan jumlah dan status petak kosong atau terisi dari satu foto PKLot UFPR04 berukuran 1280 × 720 dengan empat ROI tetap.
+Tugas besar Pengolahan Citra Digital, kelas RA, topik 2, Institut Teknologi Sumatera. Aplikasi menentukan jumlah dan status petak kosong atau terisi dari satu foto PKLot UFPR04 berukuran 1280 × 720 dengan ROI sesuai profil kamera.
 
-## Jalankan aplikasi lokal
+## Jalankan mode proposal (empat petak)
 
 Gunakan Python 3.11 atau 3.12 dari folder repositori.
 
@@ -15,9 +15,9 @@ Buka [aplikasi lokal](http://127.0.0.1:8000). Pilih salah satu dari 36 foto uji 
 
 ## Keluaran seluruh UFPR04
 
-[Hasil lengkap](results/ufpr04_lengkap/README.md) memuat prediksi 3.791 foto dan 15.164 observasi dari empat petak yang sama. Batch memakai satu acuan kosong untuk setiap susunan ROI yang tercatat pada XML. CSV tersedia langsung di folder hasil.
+[Hasil lengkap](results/ufpr04_lengkap/README.md) memuat prediksi 3.791 foto dan 106.148 observasi dari semua 28 petak beranotasi (ID 1–28). Batch memakai satu acuan kosong untuk setiap susunan ROI yang tercatat pada XML. CSV tersedia langsung di folder hasil.
 
-Untuk melihat foto, unduh arsip PKLot dari [UFPR](https://web.inf.ufpr.br/vri/databases/parking-lot-database/), lalu ekstrak folder `PKLot/PKLot/UFPR04`. Aplikasi menampilkan foto lengkap beserta pilihan tanggal/cuaca jika dijalankan dengan folder tersebut.
+Untuk melihat foto, unduh arsip PKLot dari [UFPR](https://web.inf.ufpr.br/vri/databases/parking-lot-database/), lalu ekstrak folder `PKLot/PKLot/UFPR04`. Aplikasi menampilkan 28 petak, pilihan tanggal/cuaca, visualisasi, dan ekspor CSV/PNG jika dijalankan dengan folder tersebut. Untuk unggahan bebas, pilih profil yang sesuai dengan posisi kamera.
 
 ```bash
 python app.py --dataset-ufpr04 "path/ke/UFPR04"
@@ -50,4 +50,4 @@ Evaluasi memverifikasi checksum citra, label dan poligon XML, serta pemisahan ta
 | Notebook akhir | [Fiveclock_Evaluasi_Akhir.ipynb](Fiveclock_Evaluasi_Akhir.ipynb) |
 | Eksperimen November | [Laporan historis](progres/minggu13/laporan_evaluasi.md) dan [notebook pada snapshot November](https://github.com/Kaizenix/FIveclock/blob/ff9e2aaeaef251db46140575b048ae9b3cdb310f/Fiveclock_Evaluasi_25_November.ipynb) |
 
-Kesimpulan berlaku untuk satu kamera dan petak ID 1–4. Evaluasi menurut cuaca bersifat deskriptif. Foto PKLot digunakan dengan atribusi dan lisensi CC BY 4.0 sebagaimana dirinci pada panduan data.
+Evaluasi proposal berlaku untuk petak ID 1–4. Evaluasi tambahan mencakup petak ID 1–28 pada kamera UFPR04. Evaluasi menurut cuaca bersifat deskriptif. Foto PKLot digunakan dengan atribusi dan lisensi CC BY 4.0 sebagaimana dirinci pada panduan data.

@@ -13,9 +13,10 @@ import cv2
 import joblib
 import numpy as np
 
-from parking import SCENARIOS, SIZE, feature, mask_for, occupancy_ratios, scores, write_csv
+from parking import SCENARIOS, SIZE, classical_stages, feature, mask_for, scores, write_csv
 
 METHODS = (*SCENARIOS, "hog_svm")
+UFPR04_SLOTS = tuple(map(str, range(1, 29)))
 WEATHER = {"Sunny": "cerah", "Cloudy": "berawan", "Rainy": "hujan"}
 
 
@@ -43,7 +44,7 @@ def load_calibration(dataset, profile):
 
 
 def initialize(project, dataset, profiles):
-    global calibrations, slots, parameters, model
+    global calibrations, crops, parameters, model
     cv2.setNumThreads(1)
     manifest_path = project / "data/manifest.json"
     manifest = json.loads(manifest_path.read_text())
@@ -56,20 +57,25 @@ def initialize(project, dataset, profiles):
         raise ValueError("Ukuran kerja model, ambang dan pipeline berbeda.")
     if configuration["reference"] != manifest["reference"]["local"]:
         raise ValueError("Foto acuan tidak cocok dengan konfigurasi terkunci.")
-    slots = tuple(str(slot) for slot in manifest["slots"])
     calibrations = {name: load_calibration(dataset, profile) for name, profile in profiles.items()}
+    crops = {}
+    for name, calibration in calibrations.items():
+        crops[name] = []
+        for slot in UFPR04_SLOTS:
+            x, y, width, height = cv2.boundingRect(calibration.polygons[slot])
+            bounds = (slice(y, y + height), slice(x, x + width))
+            crops[name].append((bounds, calibration.masks[slot][bounds]))
     parameters = configuration["thresholds"]
     model = bundle["model"]
 
-def read_annotations(path, slots):
+
+def read_annotations(path):
     parking = ElementTree.parse(path).getroot()
     if parking.tag != "parking" or parking.get("id", "").lower() != "ufpr04":
         raise ValueError(f"Anotasi bukan dari UFPR04: {path}")
     labels, polygons = {}, {}
     for space in parking.findall("space"):
         slot = str(int(space.attrib["id"]))
-        if slot not in slots:
-            continue
         if slot in polygons:
             raise ValueError(f"ID petak ganda: {path}, petak {slot}")
         polygon = tuple((int(point.attrib["x"]), int(point.attrib["y"]))
@@ -79,14 +85,15 @@ def read_annotations(path, slots):
         polygons[slot] = polygon
         occupied = space.get("occupied")
         labels[slot] = int(occupied) if occupied in {"0", "1"} else None
-    if set(polygons) != set(slots):
-        raise ValueError(f"Empat poligon proyek diperlukan: {path}")
-    return labels, tuple(polygons[slot] for slot in slots)
+    if set(polygons) != set(UFPR04_SLOTS):
+        raise ValueError(f"XML harus memuat petak 1–28: {path}")
+    return labels, tuple(polygons[slot] for slot in UFPR04_SLOTS)
 
 
 def predict(item):
     path, relative, date, hour, weather, subset, profile, annotations = item
     calibration = calibrations[profile]
+    tiles = crops[profile]
     img = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if img is None or img.shape[1::-1] != SIZE:
         raise ValueError(f"Citra gagal dibaca pada resolusi {SIZE}: {path}")
@@ -94,25 +101,28 @@ def predict(item):
     ratios, predictions = {}, {}
     for method, flags in SCENARIOS.items():
         thresholds = parameters[method]
-        values = occupancy_ratios(gray, calibration.reference, calibration.region, calibration.masks,
-                                  flags, thresholds["difference_threshold"])
+        mask = classical_stages(gray, calibration.reference, calibration.region,
+                                flags, thresholds["difference_threshold"])[-1]
+        values = [float(mask[bounds][slot_mask].mean()) for bounds, slot_mask in tiles]
         ratios[method] = values
         predictions[method] = [int(value >= thresholds["occupancy_threshold"]) for value in values]
-    predictions["hog_svm"] = model.predict(np.stack([feature(gray, calibration.masks[slot]) for slot in slots])).tolist()
+    predictions["hog_svm"] = model.predict(np.stack([feature(gray[bounds], mask) for bounds, mask in tiles])).tolist()
     shared = dict(citra=relative, tanggal=date, jam=hour, cuaca=weather, kelompok=subset, profil_roi=profile)
     rows = []
-    for i, slot in enumerate(slots):
+    for i, slot in enumerate(UFPR04_SLOTS):
         label = annotations[slot]
         status = "valid" if label is not None else "label_xml_kosong"
         rows.append(dict(**shared, petak=slot, label_xml=label, status_anotasi=status,
                          **{method: predictions[method][i] for method in METHODS},
                          **{f"rasio_{method}": round(ratios[method][i], 8) for method in SCENARIOS}))
-    by_image = dict(**shared, jumlah_label_xml_valid=sum(row["label_xml"] is not None for row in rows))
+    by_image = dict(**shared, jumlah_petak=len(rows),
+                    jumlah_label_xml_valid=sum(row["label_xml"] is not None for row in rows))
     for method in METHODS:
         by_image[f"kosong_{method}"] = predictions[method].count(0)
-        for i, slot in enumerate(slots):
+        for i, slot in enumerate(UFPR04_SLOTS):
             by_image[f"petak_{slot}_{method}"] = predictions[method][i]
     return rows, by_image
+
 
 def photos(dataset, configuration, manifest):
     known = {date: group for key, group in (("dev_dates", "tanggal_pengembangan"),
@@ -120,14 +130,13 @@ def photos(dataset, configuration, manifest):
                                             ("calibration_dates", "tanggal_kalibrasi"))
              for date in configuration[key]}
     known["2012-12-07"] = "tanggal_kalibrasi_historis"
-    slots = tuple(str(slot) for slot in manifest["slots"])
     grouped = defaultdict(list)
     for path in sorted(dataset.glob("*/*/*.jpg")):
         weather, day, filename = path.relative_to(dataset).parts
         date, hour = path.stem.split("_", 1)
         if day != date or weather not in WEATHER:
             raise ValueError(f"Jalur citra tidak cocok dengan struktur arsip PKLot: {path}")
-        labels, signature = read_annotations(path.with_suffix(".xml"), slots)
+        labels, signature = read_annotations(path.with_suffix(".xml"))
         grouped[signature].append((path, f"{weather}/{day}/{filename}", date,
                                    hour.replace("_", ":"), WEATHER[weather], labels))
 
@@ -152,7 +161,7 @@ def photos(dataset, configuration, manifest):
 
         path, relative, date, _, _, labels = anchor
         if any(label != 0 for label in labels.values()):
-            raise ValueError(f"Keempat petak pada acuan harus kosong: {path}")
+            raise ValueError(f"Seluruh petak pada acuan harus kosong: {path}")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if original_refs and digest != original["sha256"]:
             raise ValueError("Acuan di arsip berbeda dari citra pada proposal.")
@@ -160,7 +169,7 @@ def photos(dataset, configuration, manifest):
             raise ValueError(f"Nama profil ROI berulang: {name}")
         profiles[name] = dict(reference=relative, calibration_date=date, photos=len(items), sha256=digest,
                               polygons={slot: [[x / SIZE[0], y / SIZE[1]] for x, y in polygon]
-                                        for slot, polygon in zip(slots, signature)})
+                                        for slot, polygon in zip(UFPR04_SLOTS, signature)})
         for item in items:
             frames.append((*item[:-1], name, item[-1]))
     return [(*item[:-2], known.get(item[2], "tanggal_baru"), *item[-2:])
@@ -182,8 +191,11 @@ def verify_previous(project, rows):
     by_key = {(Path(row["citra"]).name, row["petak"]): row for row in rows}
     for row in previous:
         new = by_key[Path(row["citra"]).name, row["petak"]]
-        if new["label_xml"] != int(row["label"]) or any(new[method] != int(row[method]) for method in METHODS):
-            raise ValueError(f"Prediksi berubah pada uji proposal: {row['citra']}, petak {row['petak']}")
+        if new["label_xml"] != int(row["label"]):
+            raise ValueError(f"Label XML berubah: {row['citra']}, petak {row['petak']}")
+        # Baseline dan SVM tidak memakai normalisasi gabungan ROI.
+        if any(new[method] != int(row[method]) for method in ("baseline", "hog_svm")):
+            raise ValueError(f"Prediksi baseline atau SVM berubah: {row['citra']}, petak {row['petak']}")
     return {Path(row["citra"]).name for row in previous}
 
 def write_metadata(project, output, profiles):
@@ -191,7 +203,7 @@ def write_metadata(project, output, profiles):
     experiment = {
         "dataset": "PKLot UFPR04",
         "photos": 3791,
-        "slots": 4,
+        "slots": len(UFPR04_SLOTS),
         "roi_profiles": profiles,
         "input_config": {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in files},
     }
@@ -217,7 +229,7 @@ def run(project, dataset, output, workers):
     for row in valid:
         groups[row["kelompok"]].append(row)
     result = summarize("seluruh_ufpr04_deskriptif", valid)
-    result += summarize("36_foto_uji_proposal", [row for row in valid if Path(row["citra"]).name in previous])
+    result += summarize("36_foto_proposal_semua_petak", [row for row in valid if Path(row["citra"]).name in previous])
     for name, rows in sorted(groups.items()):
         result += summarize(name, rows)
     fresh = groups["tanggal_baru"]
