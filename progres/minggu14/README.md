@@ -1,31 +1,13 @@
-# Rencana Minggu 14
-30 November–4 Desember 2026 · Disiapkan 25 November
+# Finalisasi Minggu 14
 
-Minggu ini direncanakan untuk menyatukan aplikasi demo dan bahan pengumpulan. Tabel berikut masih berupa target. Saya perbarui statusnya setelah file tersedia dan hasilnya diperiksa.
+Target awal fase ini adalah menyiapkan laporan, presentasi, dan demo. Evaluasi ulang dan verifikasi akhir dicatat pada 10 Desember 2026.
 
-## Target hasil dan pembagian tugas
+| Peran | Hasil yang dapat diperiksa |
+|---|---|
+| Project Lead | [Laporan akhir](../../docs/laporan_akhir.md), [presentasi](../../docs/Fiveclock_Presentasi.pptx), dan [checklist](../../docs/audit_finalisasi.md) |
+| Data Engineer & Annotator | [Manifest dan prosedur validasi](../../data/README.md) serta [XML asli](../../data/annotations/) |
+| Computer Vision Engineer | [Pipeline lima skenario](../../parking.py), [konfigurasi](../../results/parameter.json), dan [tahapan](../../results/tahapan.png) |
+| Evaluation & QA Analyst | [Metrik dan analisis](../../results/README.md) serta [laporan QA](../../docs/qa.md) |
+| Application Engineer | [Aplikasi](../../app.py), [panduan demo](../../docs/panduan_demo.md), dan [rekaman demo](../../docs/Fiveclock_Demo.mp4) |
 
-| Anggota | Pekerjaan | Target hasil | Status |
-|---|---|---|---|
-| Ardan | Menyatukan laporan dan memeriksa kelengkapan pengumpulan | Laporan akhir serta daftar berkas yang dikumpulkan | Direncanakan |
-| Cikal | Menyelesaikan pemeriksaan data dan mendokumentasikan sumber serta pembagiannya | Catatan pemeriksaan data dan bagian dataset pada laporan | Direncanakan |
-| Govin | Menyelesaikan kode yang digunakan untuk demo dan menjelaskan alur metode | Kode yang dapat dijalankan serta bagian implementasi pada laporan | Direncanakan |
-| Raisya | Memeriksa konsistensi tabel, gambar, dan pembahasan hasil | Bagian evaluasi, keterbatasan, dan catatan pemeriksaan hasil | Direncanakan |
-| Marvin | Menyelesaikan aplikasi dan menyiapkan rekaman bersama anggota | Aplikasi demo dan video penggunaan | Direncanakan |
-| Semua anggota | Menyiapkan presentasi dan mencoba demo bersama | Slide, pembagian materi, dan catatan latihan | Direncanakan |
-
-## Bukti hasil minggu ini
-
-Belum ada hasil Minggu 14 yang dicatat. Setelah tersedia, saya tambahkan tautan aplikasi, laporan akhir, slide, dan video di bagian ini. Hasil evaluasi yang sudah ada tetap mengacu pada [Minggu 13](../minggu13/README.md#bukti-hasil-minggu-ini).
-
-## Pemeriksaan sebelum pengumpulan
-
-- Aplikasi menampilkan foto, status empat petak, dan jumlah petak kosong.
-- Cara menjalankan sudah sesuai dengan kode yang dikumpulkan.
-- Nilai pada laporan dan slide sesuai dengan file hasil evaluasi yang digunakan.
-- Kendala metode klasik lengkap dan keterbatasan data tetap dijelaskan.
-- Berkas laporan, kode, slide, dan video sudah lengkap.
-
-Batas pengumpulan akhir: **Minggu, 6 Desember 2026, pukul 23.59 WIB**.
-
-[Progres Minggu 13](../minggu13/README.md) · [Halaman utama](../../README.md)
+Tabel ini mencatat bukti proyek per tanggung jawab. Pemeriksaan langsung dan latihan presentasi oleh setiap anggota masih memerlukan konfirmasi anggota. [Hasil historis Minggu 13](../minggu13/README.md).

@@ -4,6 +4,8 @@
   "mirror": "https://huggingface.co/datasets/Voxel51/PKLot",
   "revision": "17654327c54c4b6e551606ffa99a8999fea9f42b",
   "license": "CC BY 4.0",
-  "image_content": "Foto PKLot asli; polygon dan okupansi dikonversi dari format FiftyOne yang berasal dari XML.",
-  "verification": "Pemeriksaan visual oleh asisten AI pada contact_0.jpg sampai contact_7.jpg."
+  "image_content": "61 pasangan JPG/XML aktif dari arsip PKLot asli, UFPR04.",
+  "verification": "JPG dicocokkan dengan SHA-256. ID kamera serta empat label dan poligon dari XML asli dicocokkan dengan manifest. Acuan kosong diperiksa secara visual.",
+  "original_archive": "https://www.inf.ufpr.br/vri/databases/PKLot.tar.gz",
+  "original_archive_sha256": "e89bbc1dc735298c478688d50c7a682fb3b0076a87b6634923132709f2d2fa9b"
 }

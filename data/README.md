@@ -1,50 +1,33 @@
-# Data parkir mobil
+# Data evaluasi PKLot UFPR04
 
-Folder ini dipakai Cikal untuk memeriksa data dan label. Data evaluasi saat ini berupa subset PKLot UFPR04: **64 foto asli dan empat petak**, ID 1–4. Foto berasal dari satu kamera.
+Evaluasi menggunakan foto asli 1280 × 720 dari satu kamera dan empat petak tetap, ID 1–4. Label mengikuti atribut `occupied` pada XML PKLot. Nilai 0 berarti kosong dan 1 berarti terisi.
 
-## File yang dipakai
+| Bagian | Tanggal pada dataset | Foto | Kosong | Terisi |
+|---|---|---:|---:|---:|
+| Kalibrasi | 22 Desember 2012 | 1 | 4 | 0 |
+| Pengembangan | 8, 11, 12 Desember 2012 | 24 | 28 | 68 |
+| Pengujian | 14, 15, 16 Desember 2012 | 36 | 56 | 88 |
 
-| File | Isi dan kegunaan |
-|---|---|
-| [manifest.json](manifest.json) | Daftar foto, checksum, pembagian data, poligon petak, dan label. Dibaca oleh `parking.py`. |
-| [images/](images/) | 64 foto sumber yang digunakan dalam evaluasi. |
-| [review_mobil.csv](review_mobil.csv) | Catatan kurasi awal per foto dan petak. Kolom pemeriksa menyebut siapa yang melakukan pemeriksaan. |
-| [contact_0.jpg](contact_0.jpg)–[contact_7.jpg](contact_7.jpg) | Delapan lembar crop untuk memeriksa seluruh 256 pasangan foto dan petak. |
-| [source.json](source.json) | Sumber mirror dan revisi unduhan untuk penelusuran data. |
+## Manifest dan verifikasi
 
-Label dalam manifest dan hasil prediksi: **0 = kosong**, **1 = terisi mobil**.
+- [manifest.json](manifest.json) mencatat foto, SHA-256, pembagian, tanggal, cuaca, poligon, dan empat label. [annotations/](annotations/) memuat XML asli bagi 61 foto aktif. Struktur direktori asli dapat direkonstruksi dari kamera UFPR04, cuaca, tanggal, dan nama berkas.
+- Kandidat acuan difilter dari anotasi mirror Voxel51 pada tanggal di luar pengembangan dan uji. Foto 22 Desember pukul 09:40:05 dipilih sebagai kandidat berlabel empat petak kosong paling awal. Foto dan empat petak diperiksa secara visual. JPG tersebut identik dengan arsip resmi dan labelnya cocok dengan empat atribut XML. Pemilihan acuan didasarkan pada label kalibrasi, tanggal, dan pemeriksaan visual.
+- Daftar 24 foto pengembangan dan 36 foto uji berasal dari pembagian November yang sudah tercatat. Seluruh JPG aktif dibandingkan byte per byte melalui SHA-256 dengan arsip resmi. Empat label dan poligon tiap foto aktif pada manifest diverifikasi ulang terhadap XML asli. Program membatalkan evaluasi jika checksum, label, ROI, resolusi, jumlah foto, atau pemisahan tanggal gagal diverifikasi.
+- Empat foto acuan individual tanggal 7 Desember pada percobaan November dikeluarkan dari protokol aktif karena proposal memakai satu foto acuan dengan empat petak kosong. Foto tersebut tetap di folder untuk penelusuran hasil lama. Keseluruhan 60 foto pengembangan dan uji lolos validasi, sehingga tidak ada pengeluaran foto pada kedua bagian tersebut.
+- `review_mobil.csv` dan `contact_0.jpg`–`contact_7.jpg` berasal dari kurasi visual November. Pemeriksa yang tercatat pada kurasi tersebut adalah asisten AI. Status evaluasi akhir mengikuti XML PKLot.
 
-## Pembagian data
+## Cuaca pada foto uji
 
-| Bagian | Tanggal pengambilan | Foto | Kegunaan |
-|---|---|---:|---|
-| Acuan kosong | 7 Desember 2012 | 4 | Masing-masing foto menjadi acuan kosong bagi satu petak. Petak lain dalam foto tersebut bisa terisi. |
-| Pengembangan | 8, 11, 12 Desember 2012 | 24 | Memilih ambang dan melatih HOG + SVM; 96 observasi. |
-| Pengujian | 14, 15, 16 Desember 2012 | 36 | Mengukur enam skenario; 144 observasi. |
+| Cuaca | Foto | Observasi | Kosong | Terisi |
+|---|---:|---:|---:|---:|
+| Berawan | 22 | 88 | 43 | 45 |
+| Cerah | 11 | 44 | 5 | 39 |
+| Hujan | 3 | 12 | 8 | 4 |
 
-Tanggal di tabel adalah tanggal foto dataset. Tanggal pengerjaan kelompok dicatat di folder progres.
-
-Data pengembangan berisi 28 observasi kosong dan 68 mobil. Data uji berisi 56 kosong dan 88 mobil. Subset ini belum mencakup seluruh PKLot.
-
-## Pemeriksaan minggu ini
-
-1. Buka contact sheet, lalu cocokkan foto dan ID petak dengan `review_mobil.csv`.
-2. Periksa status kosong atau terisi mobil serta posisi poligon pada foto sumber.
-3. Cocokkan tanggal dan pembagian dengan `manifest.json`, termasuk acuan kosong tiap petak.
-4. Jika ada koreksi, catat foto, ID petak, label sebelumnya, label hasil pemeriksaan, nama pemeriksa, dan alasannya pada progres Minggu 13 sebelum evaluasi diperbarui.
-
-Catatan kurasi yang tersedia dibuat melalui pemeriksaan visual asisten AI. Pemeriksaan ulang oleh anggota masih menjadi tugas minggu ini; jangan mengganti nama pemeriksa sebelum melakukan pemeriksaan sendiri.
-
-Model memprediksi okupansi petak yang sudah ditentukan. Model belum dilatih membedakan mobil dari motor atau jenis objek lain.
+Jumlah per kelas per cuaca tersedia pada [metrik_per_cuaca.csv](../results/metrik_per_cuaca.csv).
 
 ## Sumber dan lisensi
 
-Foto dalam data/images berasal dari PKLot, oleh Paulo R. L. de Almeida, Luiz S. Oliveira, Eunelson J. da Silva Jr., Alceu S. Britto Jr., dan Alessandro L. Koerich. Expert Systems with Applications 42(11), 4937–4949 (2015), doi:10.1016/j.eswa.2015.02.009.
+Foto dan anotasi berasal dari PKLot, oleh Paulo R. L. de Almeida, Luiz S. Oliveira, Eunelson J. da Silva Jr., Alceu S. Britto Jr., dan Alessandro L. Koerich. *Expert Systems with Applications*, 42(11), 4937–4949 (2015). DOI [10.1016/j.eswa.2015.02.009](https://doi.org/10.1016/j.eswa.2015.02.009).
 
-Data digunakan berdasarkan CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.
-Distribusi foto dan anotasi diambil dari mirror Voxel51/PKLot, https://huggingface.co/datasets/Voxel51/PKLot.
-Sumber resmi https://web.inf.ufpr.br/vri/databases/parking-lot-database/.
-
-Perubahan dalam repositori ini mencakup pemilihan subset empat petak, konversi anotasi poligon ternormalisasi menjadi manifest JSON, kurasi visual asisten AI, dan pembuatan contact sheet. Foto pada data/images dipertahankan sesuai byte unduhan, dengan checksum SHA-256 di manifest.
-
-[Pembagian tugas minggu ini](../progres/minggu13/README.md) · [Kembali ke halaman utama](../README.md)
+Arsip dipublikasikan oleh [UFPR](https://web.inf.ufpr.br/vri/databases/parking-lot-database/) dengan lisensi [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Mirror Voxel51](https://huggingface.co/datasets/Voxel51/PKLot) digunakan untuk menelusuri kandidat dan asal manifest. Perubahan proyek meliputi pemilihan subset, pemetaan empat label dan poligon ke JSON, serta pembuatan visualisasi. Byte JPG dan XML aktif dipertahankan dari arsip asli.

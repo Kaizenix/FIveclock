@@ -1,0 +1,13 @@
+test_active_stages (test_fiveclock.FiveclockTests.test_active_stages) ... ok
+test_all_application_predictions_match_evaluation (test_fiveclock.FiveclockTests.test_all_application_predictions_match_evaluation) ... ok
+test_metrics_from_predictions (test_fiveclock.FiveclockTests.test_metrics_from_predictions) ... ok
+test_missing_configuration (test_fiveclock.FiveclockTests.test_missing_configuration) ... ok
+test_missing_dataset_image (test_fiveclock.FiveclockTests.test_missing_dataset_image) ... ok
+test_percentile_normalization (test_fiveclock.FiveclockTests.test_percentile_normalization) ... ok
+test_reference_and_date_splits (test_fiveclock.FiveclockTests.test_reference_and_date_splits) ... ok
+test_upload_and_invalid_inputs (test_fiveclock.FiveclockTests.test_upload_and_invalid_inputs) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 9.773s
+
+OK
